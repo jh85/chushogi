@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <fstream>
 #include <random>
+#include <stdexcept>
 
+#include "../movegen.h"
 #include "../sfen.h"
 #include "../status.h"
 #include "../usi.h"
@@ -93,7 +95,7 @@ chu::Move selectSelfplayMove(const SearchResult& search, int samplingPlies, int 
 }
 
 GameRecord playGame(const std::string& initialSfen, const SelfplayConfig& cfg,
-                    Evaluator& eval) {
+                    Evaluator& eval, const std::vector<std::string>& prefix) {
   chu::Position pos;
   if (!chu::parseSfen(initialSfen, pos)) {
     fprintf(stderr, "error: bad initial SFEN\n");
@@ -112,6 +114,22 @@ GameRecord playGame(const std::string& initialSfen, const SelfplayConfig& cfg,
   auto canonOf = [](const chu::Position& p) {
     return p.sideToMove == chu::Gote ? p.flipped() : p;
   };
+  // Replay the full prefix, rather than resetting repetition and cap progress
+  // at a bare SFEN. Prefix positions are not new training samples.
+  for (const auto& token : prefix) {
+    const uint64_t key = positionKey(canonOf(pos));
+    if (chu::evaluateStatus(pos).end != chu::GameEnd::Playing ||
+        std::count(hashes.begin(), hashes.end(), key) >= 3 ||
+        static_cast<int>(rec.moves.size()) >= cfg.mcts.maxPlyCap)
+      throw std::invalid_argument("start history continues after game end");
+    chu::Move move;
+    if (!chu::parseUsiMove(token, move) || !chu::isLegal(pos, move))
+      throw std::invalid_argument("illegal start-history move: " + token);
+    hashes.push_back(key);
+    rec.moves.push_back(token);
+    pos.apply(move);
+  }
+  rec.startPly = static_cast<int>(prefix.size());
 
   Mcts mcts(cfg.mcts);
   std::vector<float> planes(kNumPlanes * kBoard);
@@ -182,6 +200,7 @@ void writeGameRecord(const GameRecord& rec, const std::string& path) {
     << ",\"root_policy_temperature\":" << rec.rootPolicyTemperature
     << ",\"safe_sampling\":" << (rec.safeSampling ? "true" : "false")
     << ",\"safe_policy\":" << (rec.safePolicy ? "true" : "false") << "},\n";
+  f << " \"start_ply\": " << rec.startPly << ",\n";
   f << " \"initial\": \"" << jsonEscape(rec.initialSfen) << "\",\n";
   f << " \"result\": " << rec.result << ", \"reason\": \""
     << jsonEscape(rec.reason) << "\",\n \"moves\": [";

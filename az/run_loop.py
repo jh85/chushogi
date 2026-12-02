@@ -78,6 +78,10 @@ def main():
     ap.add_argument("--safe-sampling", action="store_true", help="experimental exclusion of proved-lost/hanging root moves")
     ap.add_argument("--safe-policy", action="store_true", help="experimental zeroing of unsafe root policy targets")
     ap.add_argument("--dynamic-games", action="store_true", help="assign individual games to free workers")
+    ap.add_argument("--start-bank", default="", help="JSON bank of legal full-history starts")
+    ap.add_argument("--start-probability", type=float, default=0., help="fraction of diversified starts; default off")
+    ap.add_argument("--start-bank-seed", type=int, default=20261118)
+    ap.add_argument("--start-bank-first-iteration", type=int, default=0)
     ap.add_argument("--eval-max-batch", type=int, default=0)
     ap.add_argument("--eval-batch-wait-ms", type=float, default=1.0)
     ap.add_argument("--eval-tcp-nodelay", action="store_true")
@@ -107,6 +111,14 @@ def main():
         ap.error("inference batching settings must be finite and nonnegative")
     if a.temp_plies < -1:
         ap.error("--temp-plies must be -1 or nonnegative")
+    if not math.isfinite(a.start_probability) or not 0 <= a.start_probability <= 1:
+        ap.error("--start-probability must be in [0,1]")
+    if a.start_probability and (not a.start_bank or not a.dynamic_games):
+        ap.error("diversified starts require --start-bank and --dynamic-games")
+    start_bank = None
+    if a.start_probability:
+        from diversified_starts import load_bank
+        start_bank = load_bank(Path(a.start_bank))
     if not math.isfinite(a.muon_lr_scale) or a.muon_lr_scale <= 0 or a.muon_warmup_steps < 0:
         ap.error("invalid Muon scale/warmup")
     a.az = str(Path(a.az).resolve())
@@ -180,10 +192,20 @@ def main():
             safety_options = ((" --safe-sampling 1" if a.safe_sampling else "") +
                               (" --safe-policy 1" if a.safe_policy else ""))
             if a.dynamic_games:
+                starts = None
+                if start_bank is not None:
+                    from diversified_starts import assign_starts
+                    starts = assign_starts(start_bank, a.workers, a.games, it,
+                        a.start_bank_first_iteration, a.start_bank_seed, a.start_probability)
+                    assignment = games_dir/f"iter_{it:06d}"/'start_assignments.json'
+                    assignment.parent.mkdir(parents=True, exist_ok=True)
+                    assignment.write_text(json.dumps([
+                        dict(worker=w,game=g,id=row['id'],start_ply=len(row['moves']))
+                        for (w,g),row in starts.items()],indent=2)+'\n')
                 options=(f"--temp-plies {a.temp_plies} --sims {a.sims} --batch {a.batch} --root-policy-temp {a.root_policy_temp} "
                          f"--mate-nodes {a.mate_nodes} --probe-depth {a.probe_depth} --probe-nodes {a.probe_nodes}{safety_options}")
                 total_plies,total_games=run_dynamic(a.az,[s[0] for s in servers],a.workers,a.games,
-                    a.seed,it,games_dir/f"iter_{it:06d}",options)
+                    a.seed,it,games_dir/f"iter_{it:06d}",options,starts=starts)
             else:
                 procs = []
                 for w in range(a.workers):

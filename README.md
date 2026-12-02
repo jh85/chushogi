@@ -206,7 +206,7 @@ training run:
 
 ```sh
 make AZBIN=/tmp/chushogi-temperature-audit /tmp/chushogi-temperature-audit
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /venv/main/bin/python az/repetition_audit.py \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python3 az/repetition_audit.py \
   --games-dir az/data/run3/strength/iter_000009 \
   --candidate az/data/run3/ckpt/iter_0009.pt \
   --opponent az/data/run3/ckpt/iter_0000.pt \
@@ -232,7 +232,7 @@ controlled training/match experiment. The production training CLI is unchanged.
 
 ```sh
 make AZBIN=/tmp/chushogi-temperature-training /tmp/chushogi-temperature-training
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /venv/main/bin/python az/fork_training.py \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python3 az/fork_training.py \
   --source az/data/run3 --iteration 19 \
   --az /tmp/chushogi-temperature-training \
   --out az/data/run3_temperature_fork --iterations 20
@@ -454,7 +454,7 @@ checkpoint, without changing the running training job:
 
 ```sh
 make AZBIN=/tmp/chushogi-sampling /tmp/chushogi-sampling
-OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /venv/main/bin/python az/sampling_experiment.py \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python3 az/sampling_experiment.py \
   --source az/data/run3_temperature_fork/t1p25 --iteration 39 \
   --az /tmp/chushogi-sampling --out az/data/sampling_experiment \
   --iterations 20
@@ -813,6 +813,164 @@ and writes `paired_analysis.json` with an opening-pair bootstrap interval.
 confirmation (2,000 games). Both scripts run in the foreground and save console
 logs beside their output directories.
 
+### Continue the confirmed hybrid agent for 100 iterations
+
+Set `PYTHON=/path/to/python` when launching a shell script to select a particular Python environment; it defaults to `python3`.
+
+
+`./continue_hybrid_training.sh` resumes step 44,600 (iteration 222) with both
+optimizer states and all replay history intact in a new isolated run. It trains
+100 more iterations, through iteration 322 / step 64,600, using A0GB, hybrid
+Muon/AdamW, 1024 simulations, root policy temperature 1.25, full-game sampling,
+44 workers and four inference servers. Python and engine snapshots are frozen.
+Original experiment checkpoints and data are preserved.
+
+The supervisor runs five blocks of 20 iterations, saving every checkpoint and
+running a 50-pair tournament after each block against the step-44,600 anchor
+and the previous block's checkpoint. Evaluation steps are 48,600, 52,600,
+56,600, 60,600 and 64,600. Evaluation uses 1024 simulations and matching mate
+budgets, with a new opening seed for each block. Duplicate anchors are removed
+automatically. All 100 requested iterations run unless a job fails or an
+external STOP request is made; there is no automatic rollback.
+
+Monitor `az/data/hybrid_44600_to64600/status.json` for the overall 100-iteration
+progress. `main/loop_config.json` counts 20 iterations per block; the supervisor
+tracks the full total. Training logs, checkpoints and strength summaries are
+under `main/`. Creating `main/STOP` requests stopping at a completed iteration
+boundary. Budget roughly 50 hours of training plus periodic evaluations; game
+lengths and machine load can change this estimate.
+
+### Compare self-play royal safety from step 84,600
+
+`./compare_selfplay_safety.sh` starts a controlled continuation from
+`az/data/hybrid_64600_to84600/main/ckpt/iter_0422.pt`. It freezes both engines
+and Python code, copies identical replay/checkpoint states into independent
+branches, and runs baseline followed by safety (fixed randomized order seed
+20261111). Each branch trains 20 iterations / 4,000 updates to step 88,600,
+with 88 games per iteration, 44 workers, four inference servers, A0GB,
+hybrid Muon/AdamW, 1,024 simulations and full-game sampling at temperature 1.25.
+Only the safety branch enables `--safe-sampling --safe-policy`. Original
+checkpoints, replay and production defaults are preserved.
+
+A dedicated user-owned supervisord manages the experiment. Progress is in
+`az/data/royal_safety_experiment_84600/status.json`; branch checkpoints and
+logs are under `branches/{baseline,safety}/`. Snapshot preparation copies
+about 31 GiB of replay per branch before GPU work begins. Do not launch the
+script twice against the same output directory.
+
+After both branches finish, the final checkpoints play 200 fresh paired
+openings / 400 games at 1,024 simulations. Both players use the same root mate
+and in-tree probes plus `--proof-aware --royal-filter`; these tournament
+options are explicit and remain off by default for other tournament callers.
+`final_strength/paired_analysis.json` reports a bootstrap interval over whole
+opening pairs. `safety_audit/` replays 5,000 sampled positions per branch from
+20 randomly chosen newly generated games using the existing depth-3/2,000-node
+audit. `report.json` combines strength, tactical rates, game lengths and
+throughput. Equal game/update counts do not imply equal positions or wall
+time, and one training seed cannot establish a general result. No branch is
+automatically promoted to production.
+
+To request stopping, use `supervisorctl -c
+az/data/royal_safety_experiment_84600/supervisor.conf stop royal-safety`.
+During training the worker requests an iteration-boundary stop, cancels the
+rest of the experiment, and waits for the current iteration to finish.
+
+After the pilot, `./confirm_selfplay_safety.sh` launches a separate managed
+400-game confirmation using the same frozen engines and final checkpoints.
+Its opening seed range (202611500–202611699) does not overlap the pilot's
+202611110–202611309 range. Results and progress are saved separately under
+`az/data/royal_safety_experiment_84600/confirmation_seed202611500/`.
+`paired_analysis.json` is the fresh confirmation result;
+`combined_analysis.json` is a secondary pooled analysis of all 800 games.
+No additional self-play training is performed.
+
+### Continue the confirmed safety checkpoint
+
+Run `./continue_safety_88600_to108600.sh --check` to validate the continuation
+without starting it, then `./continue_safety_88600_to108600.sh` to launch.
+The script resumes safety `iter_0442.pt` / step 88,600 in a new isolated run,
+retaining both optimizer states, the cosine learning-rate schedule and the
+safety branch's replay history. Both `--safe-sampling` and `--safe-policy`
+are explicit. The original experiment and confirmation results are preserved.
+
+It trains 100 further iterations / 20,000 updates to iteration 542 / step
+108,600 with 44 workers, four inference servers, 88 games per iteration,
+1,024 simulations, A0GB and full-game sampling at root policy temperature
+1.25. Frozen Python and engine snapshots are managed by a dedicated
+supervisord. Progress, new checkpoints and logs are under
+`az/data/safety_88600_to108600/{status.json,main/ckpt/,main/loop.log}`.
+
+Every 20 iterations, a tournament compares the new checkpoint against the
+step-88,600 anchor and the previous block's checkpoint. All players use
+proof-aware root selection and the royal filter, plus matching mate budgets.
+Each block gets 50 new color-paired opening seeds, starting at 202612000,
+with no overlap between blocks. The continuation validates safety metadata
+in all newly generated game records and the saved optimizer counters.
+
+### Continue normal-start training from 0542 for another 100 iterations
+
+`./continue_safety_108600_to128600.sh --check` validates the plan;
+`./continue_safety_108600_to128600.sh` prepares and launches the managed run.
+It resumes confirmed `iter_0542.pt` at step 108,600 from
+`az/data/safety_88600_to108600/main/`, with its complete replay history and
+both optimizer states. The new output is `az/data/safety_108600_to128600/`.
+An existing output directory prevents launching the same run twice.
+
+Training uses normal starts, both safety flags, hybrid Muon/AdamW, A0GB,
+1,024 simulations, root policy temperature 1.25, full-game sampling,
+44 workers, four inference servers, 88 games and 200 updates per iteration.
+Fresh base seed 20261120 avoids reusing the recent normal-start pilot's game
+seeds. The original step-based cosine schedule continues toward 200,000 steps.
+The training engine and Python are frozen; USI opening-sampling options do
+not change native self-play sampling.
+
+All 100 iterations run automatically, ending at iteration 642 / step 128,600.
+Evaluations after iterations 562, 582, 602, 622 and 642 compare with the 0542
+anchor and previous block using fresh paired openings, matching mate budgets,
+proof-aware selection and the royal filter. Opening seed ranges start at
+202614000 and advance by 50 per block. Evaluations do not require user input
+and do not automatically roll training back to an earlier checkpoint.
+
+Monitor `az/data/safety_108600_to128600/status.json` for overall progress.
+Checkpoints, training logs and evaluation summaries are under
+`main/ckpt/`, `main/loop.log` and `main/strength/`. Budget roughly 3.5–4 days
+including evaluations, depending on game lengths. Creating `main/STOP`
+requests an iteration-boundary stop. Source checkpoints and replay are preserved.
+
+### Compare normal and diversified self-play starts
+
+`bash compare_diversified_starts.sh` launches a managed, sequential pilot from
+`safety_88600_to108600/main/ckpt/iter_0542.pt` (step 108,600). It freezes both
+engines and Python, then forks identical complete checkpoint/optimizer states
+and timestamp-preserved replay copies. Production defaults remain normal starts.
+Do not launch this script again once its output directory exists.
+
+Each branch runs 20 iterations, 88 games and 200 optimizer updates per iteration,
+ending at iteration 562 / step 112,600. `standard` uses 0% diversified starts;
+`diversified` uses 100%. Both retain 1,024 simulations, root policy temperature
+1.25, full-game sampling, both safety flags, A0GB, hybrid Muon/AdamW and the
+original cosine schedule. Games and optimizer updates match; elapsed time and
+generated position counts can differ and are reported separately.
+
+The experiment constructs a frozen bank of 2,048 unique legal positions from
+plies 40–240 of recent source self-play games. A fixed 0542 evaluator searches
+candidate positions with 1,024 simulations and admits expected scores in
+[0.4, 0.6], rejecting repeated roots, proved mates, all-proved-loss roots and
+best moves giving direct repetition draws. This is estimated balance, not a
+proof of equal winning chances or low draw probability. Every diversified game
+uses a different bank entry. Full move prefixes preserve repetition, lion-trade
+state, absolute progress and the original 1,000-ply cap. Records retain these
+prefix moves, identify `start_ply`, and train only newly played continuation
+positions. Normal-start records have `start_ply: 0`.
+
+Progress and results are under `az/data/diversified_starts_108600/`:
+`status.json`, `bank_progress.json`, `start_bank_summary.json`, branch
+`console.log`/`ckpt/` directories and `report.json`. The primary evaluation is
+400 games (200 new paired openings) between the final branches. Two secondary
+100-game matches compare each branch with 0542. All evaluations use normal
+game starts with eight random opening plies and matching mate/proof/royal-filter
+settings; evaluation openings are independent of the training start bank.
+
 ### Perpetual-check protection in USI play
 
 The USI engine now advertises `PerpetualCheckGuard` (default `true`). It rebuilds
@@ -842,7 +1000,7 @@ behavior. To reproduce the old USI behavior for diagnostics only, set
 `setoption name PerpetualCheckGuard value false`.
 
 Regression checks: `make az-repetition-guard-test` and
-`/venv/main/bin/python tests/az_usi_repetition_test.py` cover the rated-game cycle,
+`python3 tests/az_usi_repetition_test.py` cover the rated-game cycle,
 both colors, interrupted attacks, ordinary draws, Lishogi nonroyal pursuit,
 mate-override precedence and missing-inference fallback.
 
@@ -926,7 +1084,7 @@ playing clock, rather than an established throughput improvement.
 
 These options affect USI play only. Native self-play, checkpoint tournaments,
 training settings and frozen experiment binaries are unchanged. Run
-`make az-usi-mate-guard-test PY=/venv/main/bin/python` for depth boundaries,
+`make az-usi-mate-guard-test PYTHON=python3` for depth boundaries,
 budget cancellation, candidate rejection, both colors, all-lost fallback and
 USI clock/option checks. `make az-shallow-mate-test` additionally compares
 checking-move generation against exhaustive legal-move filtering, validates
@@ -981,7 +1139,7 @@ Rebuild with `make chushogi-az` and restart the bridge/engine processes. The
 checkpoints do not need changes. These options apply to USI play only; native
 self-play and checkpoint evaluations retain their own sampling settings.
 
-Run `make az-usi-sampling-test PY=/venv/main/bin/python` for visit-temperature,
+Run `make az-usi-sampling-test PYTHON=python3` for visit-temperature,
 cutoff, seed, both-color and safety checks, and
-`/venv/main/bin/python tests/az_usi_repetition_test.py` for perpetual-check
+`python3 tests/az_usi_repetition_test.py` for perpetual-check
 protection with sampling enabled.

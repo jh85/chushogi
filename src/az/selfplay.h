@@ -32,6 +32,7 @@ struct Sample {
 };
 
 struct GameRecord {
+  int startPly = 0;  // moves before this continuation; retained for history
   bool safeSampling = false;
   bool safePolicy = false;
   int samplingPlies = 20;
@@ -55,7 +56,7 @@ chu::Move selectSelfplayMove(const SearchResult& search, int samplingPlies, int 
                             std::mt19937_64& rng, bool excludeUnsafe = false);
 
 GameRecord playGame(const std::string& initialSfen, const SelfplayConfig& cfg,
-                    Evaluator& eval);
+                    Evaluator& eval, const std::vector<std::string>& prefix = {});
 
 void writeGameRecord(const GameRecord& rec, const std::string& path);
 

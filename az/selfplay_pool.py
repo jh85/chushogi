@@ -12,7 +12,8 @@ def game_jobs(workers, games, seed, iteration):
             for w in range(workers) for g in range(games)]
 
 
-def run_dynamic(binary, ports, workers, games, seed, iteration, output, options):
+def run_dynamic(binary, ports, workers, games, seed, iteration, output, options,
+                starts=None):
     jobs=queue.Queue()
     for job in game_jobs(workers,games,seed,iteration):jobs.put(job)
     stop=threading.Event()
@@ -22,8 +23,16 @@ def run_dynamic(binary, ports, workers, games, seed, iteration, output, options)
             try:w,g,game_seed=jobs.get_nowait()
             except queue.Empty:break
             directory=Path(output)/f'worker_{w:04d}'/f'game_{g:04d}'
+            start_option=''
+            if starts and (w,g) in starts:
+                directory.mkdir(parents=True,exist_ok=True)
+                prefix=directory/'start_moves.txt'
+                prefix.write_text(' '.join(starts[w,g]['moves'])+'\n')
+                if any(c.isspace() for c in str(prefix)):
+                    raise ValueError('Start-history path must not contain whitespace')
+                start_option=f' --start-moves-file {prefix}'
             command=(f'selfplay --games 1 --seed {game_seed} --out {directory} '
-                     f'--eval pipe --port {ports[slot%len(ports)]} {options}\nquit\n')
+                     f'--eval pipe --port {ports[slot%len(ports)]} {options}{start_option}\nquit\n')
             try:
                 with subprocess.Popen([binary],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE,text=True) as proc:

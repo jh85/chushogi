@@ -16,6 +16,7 @@
 #include <chrono>
 #include <ctime>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -98,6 +99,7 @@ int main(int argc, char** argv) {
       int games = 1;
       int port = 51589;
       std::string evalKind = "random";
+      std::string startMovesFile;
       az::SelfplayConfig cfg;
       std::string out = "az/data";
       for (size_t i = 1; i + 1 < tok.size(); i += 2) {
@@ -107,6 +109,7 @@ int main(int argc, char** argv) {
         else if (tok[i] == "--temp-plies") cfg.tempPlies = std::stoi(tok[i + 1]);
         else if (tok[i] == "--seed") cfg.seed = std::stoull(tok[i + 1]);
         else if (tok[i] == "--out") out = tok[i + 1];
+        else if (tok[i] == "--start-moves-file") startMovesFile = tok[i + 1];
         else if (tok[i] == "--eval") evalKind = tok[i + 1];
         else if (tok[i] == "--port") port = std::stoi(tok[i + 1]);
         else if (tok[i] == "--mate-nodes") cfg.mcts.rootMateNodes = std::stoull(tok[i + 1]);
@@ -120,6 +123,13 @@ int main(int argc, char** argv) {
       if (cfg.tempPlies < -1) fatal("--temp-plies must be -1 (all moves) or nonnegative");
       cfg.mcts.sims = cfg.sims;
       cfg.mcts.batchSize = cfg.batchSize;
+      std::vector<std::string> prefix;
+      if (!startMovesFile.empty()) {
+        std::ifstream input(startMovesFile);
+        if (!input) fatal("cannot open start-moves-file: " + startMovesFile);
+        for (std::string token; input >> token;) prefix.push_back(token);
+        if (prefix.empty()) fatal("start-moves-file must not be empty");
+      }
       std::string mkdir = "mkdir -p " + out;
       if (std::system(mkdir.c_str()) != 0) fatal("mkdir failed");
       az::RandomEval randomEval;
@@ -132,12 +142,12 @@ int main(int argc, char** argv) {
       az::Evaluator* evalp = pipeEval ? static_cast<az::Evaluator*>(pipeEval.get()) : static_cast<az::Evaluator*>(&randomEval);
       for (int g = 0; g < games; ++g) {
         cfg.seed += 1;
-        az::GameRecord rec = az::playGame(kInitialSfen, cfg, *evalp);
+        az::GameRecord rec = az::playGame(kInitialSfen, cfg, *evalp, prefix);
         char name[256];
         std::snprintf(name, sizeof(name), "%s/game_%ld_%04d.json", out.c_str(),
                       static_cast<long>(::getpid()), g);
         az::writeGameRecord(rec, name);
-        std::cout << "game " << g << ": " << rec.moves.size() << " plies, "
+        std::cout << "game " << g << ": " << rec.samples.size() << " plies, "
                   << rec.reason << ", result " << rec.result << "\n"
                   << std::flush;
       }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+PYTHON="${PYTHON:-python3}"
 
 # Usage: ./compare_simulation_budgets.sh [hours_per_branch]
 # Run once. Default: 24 hours each, sequentially, then common evaluation.
@@ -14,7 +15,7 @@ fi
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 make AZBIN=/tmp/chushogi-search-budget /tmp/chushogi-search-budget
-exec /venv/main/bin/python az/simulation_budget_experiment.py \
+exec "$PYTHON" az/simulation_budget_experiment.py \
   --source az/data/sampling_experiment/all_moves \
   --iteration 139 \
   --az /tmp/chushogi-search-budget \

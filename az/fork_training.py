@@ -26,7 +26,7 @@ def sha256(path):
 
 
 def prepare(source, iteration, out, binary, iterations=20, branch_specs=None,
-            workers=22, games=4, eval_servers=2):
+            workers=22, games=4, eval_servers=2, hardlink_replay=False):
     source, out, binary = source.resolve(), out.resolve(), binary.resolve(strict=True)
     checkpoint = source / 'ckpt' / f'iter_{iteration:04d}.pt'
     checkpoint.resolve(strict=True)
@@ -42,7 +42,9 @@ def prepare(source, iteration, out, binary, iterations=20, branch_specs=None,
     source_hash = sha256(checkpoint)
     manifest = dict(source=str(source), source_iteration=iteration,
                     checkpoint_sha256=source_hash, engine_sha256=sha256(engine),
-                    pilot_iterations=iterations, branches=[], replay=[])
+                    pilot_iterations=iterations, branches=[], replay=[],
+                    replay_storage=('hardlinked immutable history' if hardlink_replay
+                                    else 'independent file copies'))
     # A content manifest verifies that both independently writable replay copies
     # begin with exactly the same records and ordering timestamps.
     for folder in replay_dirs:
@@ -63,7 +65,8 @@ def prepare(source, iteration, out, binary, iterations=20, branch_specs=None,
             shutil.copy2(checkpoint, branch / 'ckpt' / name)
             assert sha256(branch / 'ckpt' / name) == source_hash
         for folder in replay_dirs:
-            shutil.copytree(folder, branch / 'games' / folder.name, copy_function=shutil.copy2)
+            copy_file = os.link if hardlink_replay else shutil.copy2
+            shutil.copytree(folder, branch / 'games' / folder.name, copy_function=copy_file)
         for rec in manifest['replay']:
             path = branch / 'games' / rec['path']
             if sha256(path) != rec['sha256'] or path.stat().st_mtime_ns != rec['mtime_ns']:

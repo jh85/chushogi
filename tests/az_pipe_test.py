@@ -25,7 +25,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--az", default="./chushogi-az")
     ap.add_argument("--gen", default="./chushogi-gen")
-    ap.add_argument("--py", default="/data2/cs/venv/bin/python")
+    ap.add_argument("--py", default=sys.executable)
     a = ap.parse_args()
 
     port = free_port()

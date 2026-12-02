@@ -2,13 +2,14 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+PYTHON="${PYTHON:-python3}"
 
 # Resume iteration 81 through 139: 16,200 -> 28,000 optimizer steps.
 # Run once; --iterations counts additional iterations on each invocation.
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 
-exec /venv/main/bin/python az/run_loop.py \
+exec "$PYTHON" az/run_loop.py \
   --run-dir az/data/sampling_experiment/all_moves \
   --az az/data/sampling_experiment/bin/chushogi-az \
   --resume --iterations 59 \

@@ -19,6 +19,12 @@ class TournamentTest(unittest.TestCase):
             'go az --sims 256 --mate-nodes 0 --probe-depth 0 --probe-nodes 2000')
         self.assertIn('--probe-nodes 123',search_command(1024,5000,3,123))
 
+    def test_root_safety_is_explicit_and_shared_by_both_players(self):
+        command = search_command(1024, proof_aware=True, royal_filter=True)
+        self.assertTrue(command.endswith('--proof-aware 1 --royal-filter 1'))
+        self.assertNotIn('--safe-sampling', command)
+        self.assertNotIn('--safe-policy', command)
+
     def test_copied_anchor_and_same_path_are_one_opponent(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / name for name in ('anchor.pt', 'iter_0000.pt', 'iter_0009.pt')]

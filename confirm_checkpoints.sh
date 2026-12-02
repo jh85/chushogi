@@ -13,7 +13,7 @@ export CHUSHOGI_EVAL_POLICY=legal
 
 run='az/data/training_1024_34600_to38600'
 out="$run/confirmation_strength_seed20261103"
-python='/venv/main/bin/python'
+python="${PYTHON:-python3}"
 engine="$run/bin/chushogi-az"
 checkpoints=(
   "$run/main/ckpt/anchor.pt"

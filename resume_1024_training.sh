@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+PYTHON="${PYTHON:-python3}"
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 export CHUSHOGI_EVAL_POLICY=legal
 make chushogi-az
-exec /venv/main/bin/python - <<'PY'
+exec "$PYTHON" - <<'PY'
 import json
 import os
 from pathlib import Path

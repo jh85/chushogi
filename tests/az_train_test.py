@@ -17,7 +17,7 @@ from az_pipe_test import free_port
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--az", default="./chushogi-az")
-    ap.add_argument("--py", default="/data2/cs/venv/bin/python")
+    ap.add_argument("--py", default=sys.executable)
     a = ap.parse_args()
 
     tmp = Path(tempfile.mkdtemp(prefix="aztrain_"))

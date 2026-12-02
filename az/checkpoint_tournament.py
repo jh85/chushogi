@@ -36,9 +36,15 @@ def unique_checkpoints(paths):
     return unique
 
 
-def search_command(sims, mate_nodes=5000, probe_depth=3, probe_nodes=2000):
-    return (f'go az --sims {sims} --mate-nodes {mate_nodes} '
-            f'--probe-depth {probe_depth} --probe-nodes {probe_nodes}')
+def search_command(sims, mate_nodes=5000, probe_depth=3, probe_nodes=2000,
+                   proof_aware=False, royal_filter=False):
+    command = (f'go az --sims {sims} --mate-nodes {mate_nodes} '
+               f'--probe-depth {probe_depth} --probe-nodes {probe_nodes}')
+    if proof_aware:
+        command += ' --proof-aware 1'
+    if royal_filter:
+        command += ' --royal-filter 1'
+    return command
 
 
 def main():
@@ -49,6 +55,8 @@ def main():
     ap.add_argument('--mate-nodes', type=int, default=5000, help='root mate budget; 0 disables')
     ap.add_argument('--probe-depth', type=int, default=3, help='in-tree mate depth; 0 disables')
     ap.add_argument('--probe-nodes', type=int, default=2000)
+    ap.add_argument('--proof-aware', action='store_true', help='exclude proved root losses when alternatives exist')
+    ap.add_argument('--royal-filter', action='store_true', help='exclude moves that hang the last royal')
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--eval-max-batch', type=int, default=0)
     ap.add_argument('--eval-batch-wait-ms', type=float, default=1.0)
@@ -105,7 +113,8 @@ def main():
             players = []
             try:
                 for port in (ports[later], ports[earlier]):
-                    players.append(Player(a.az, search_command(a.sims, a.mate_nodes, a.probe_depth, a.probe_nodes), port=port))
+                    players.append(Player(a.az, search_command(a.sims, a.mate_nodes, a.probe_depth,
+                        a.probe_nodes, a.proof_aware, a.royal_filter), port=port))
                 players.append(Player(a.gen, 'go random'))
                 players.append(Player(a.gen, 'go random', seed=a.seed+pair))
                 records = []

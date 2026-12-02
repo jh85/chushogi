@@ -13,7 +13,7 @@ export CHUSHOGI_EVAL_POLICY=legal
 
 run='az/data/optimizer_experiment'
 out="$run/confirmation_strength_seed20261107"
-python='/venv/main/bin/python'
+python="${PYTHON:-python3}"
 engine="$run/branches/bin/chushogi-az"
 tournament="$run/source/az/checkpoint_tournament.py"
 checkpoints=(

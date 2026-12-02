@@ -18,6 +18,56 @@ import time
 INITIAL='lfcsgekgscfl/a1b1txot1b1a/mvrhdqndhrvm/pppppppppppp/3i4i3/12/12/3I4I3/PPPPPPPPPPPP/MVRHDNQDHRVM/A1B1TOXT1B1A/LFCSGKEGSCFL b - 1'
 
 
+def audit_job(job, az, out):
+    """Audit selected plies while replaying the complete preceding history."""
+    name,path,rec,chosen=job
+    samples={s['ply']:s for s in rec.get('samples',[])}
+    moves=rec.get('moves',rec.get('moves_usi'))
+    initial=rec.get('initial',rec.get('initial_sfen',INITIAL))
+    rows=[]
+    with (out/f'worker_{name}_{path.parent.name}_{path.stem}.log').open('w') as errors:
+        proc=subprocess.Popen([str(az)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,bufsize=1)
+        def cmd(line):
+            proc.stdin.write(line+'\n');proc.stdin.flush()
+            reply=proc.stdout.readline().strip()
+            if not reply:raise RuntimeError(f'audit engine exited at {path}: {line[:100]}')
+            return reply
+        try:
+            if cmd('position sfen '+initial)!='ok':raise RuntimeError('audit position rejected')
+            final_ply=max(chosen)
+            for ply,move in enumerate(moves):
+                if ply>final_ply:break
+                if ply not in chosen:
+                    if cmd('audit-step '+move)!='ok':raise RuntimeError('audit move rejected')
+                    continue
+                sample=samples.get(ply)
+                policy=' '.join(f'{index}:{mass}' for index,mass in sample['policy']) if sample else ''
+                reply=cmd(f'audit-root {move} 3 2000 '+policy)
+                result=json.loads(reply.removeprefix('audit '))
+                result.update(group=name,file=str(path),ply=ply,move=move,policy_observed=sample is not None)
+                rows.append(result)
+            proc.stdin.write('quit\n');proc.stdin.flush();proc.wait(timeout=10)
+            if proc.returncode:raise RuntimeError('audit engine failed')
+        finally:
+            if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
+            if proc.stdin is not None:proc.stdin.close()
+            if proc.stdout is not None:proc.stdout.close()
+    return rows
+
+
+def summarize_rows(rows):
+    n=len(rows);policies=sum(r['policy_observed'] for r in rows);counts=Counter()
+    for r in rows:
+        for key in ['played_hanging','played_reproved_loss']:
+            counts[key]+=bool(r[key]);counts[key+'_with_alternative']+=bool(r[key] and r['unproved_nonhanging_alternative'])
+        if r['policy_observed']:
+            for key in ['argmax_hanging','argmax_reproved_loss','mass_ge_10_hanging','mass_ge_10_reproved_loss']:
+                counts[key]+=bool(r[key]);counts[key+'_with_alternative']+=bool(r[key] and r['unproved_nonhanging_alternative'])
+    return dict(positions=n,positions_with_policy=policies,counts=dict(counts),
+        rates={k:v/(policies if k.startswith(('argmax','mass_')) else n) for k,v in counts.items()
+               if (policies if k.startswith(('argmax','mass_')) else n)})
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--data',type=Path,required=True)
@@ -55,35 +105,7 @@ def main():
     (a.out/'selection.json').write_text(json.dumps(selection,indent=2)+'\n')
     started=time.time()
     def audit(job):
-        name,path,rec,chosen=job
-        samples={s['ply']:s for s in rec.get('samples',[])}
-        moves=rec.get('moves',rec.get('moves_usi'))
-        initial=rec.get('initial',rec.get('initial_sfen',INITIAL))
-        rows=[]
-        with (a.out/f'worker_{name}_{path.stem}.log').open('w') as errors:
-            proc=subprocess.Popen([a.az],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,text=True,bufsize=1)
-            def cmd(line):
-                proc.stdin.write(line+'\n');proc.stdin.flush()
-                reply=proc.stdout.readline().strip()
-                if not reply:raise RuntimeError(f'audit engine exited at {path}: {line[:100]}')
-                return reply
-            try:
-                assert cmd('position sfen '+initial)=='ok'
-                final_ply=max(chosen)
-                for ply,move in enumerate(moves):
-                    if ply>final_ply:break
-                    if ply not in chosen:assert cmd('audit-step '+move)=='ok';continue
-                    sample=samples.get(ply)
-                    policy=' '.join(f'{index}:{mass}' for index,mass in sample['policy']) if sample else ''
-                    reply=cmd(f'audit-root {move} 3 2000 '+policy)
-                    result=json.loads(reply.removeprefix('audit '))
-                    result.update(group=name,file=str(path),ply=ply,move=move,policy_observed=sample is not None)
-                    rows.append(result)
-                proc.stdin.write('quit\n');proc.stdin.flush();proc.wait(timeout=10)
-                if proc.returncode:raise RuntimeError('audit engine failed')
-            finally:
-                if proc.poll() is None:proc.terminate();proc.wait(timeout=10)
-        return rows
+        return audit_job(job,a.az,a.out)
     results=[]
     with (a.out/'positions.jsonl').open('w') as log:
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -93,16 +115,7 @@ def main():
                 log.flush()
     summary={}
     for group in selection:
-        rows=[r for r in results if r['group']==group];n=len(rows);policies=sum(r['policy_observed'] for r in rows)
-        counts=Counter()
-        for r in rows:
-            for key in ['played_hanging','played_reproved_loss']:
-                counts[key]+=bool(r[key]);counts[key+'_with_alternative']+=bool(r[key] and r['unproved_nonhanging_alternative'])
-            if r['policy_observed']:
-                for key in ['argmax_hanging','argmax_reproved_loss','mass_ge_10_hanging','mass_ge_10_reproved_loss']:
-                    counts[key]+=bool(r[key]);counts[key+'_with_alternative']+=bool(r[key] and r['unproved_nonhanging_alternative'])
-        summary[group]=dict(positions=n,positions_with_policy=policies,counts=dict(counts),
-            rates={k:v/(policies if k.startswith(('argmax','mass_')) else n) for k,v in counts.items() if (policies if k.startswith(('argmax','mass_')) else n)})
+        summary[group]=summarize_rows([r for r in results if r['group']==group])
     report=dict(seconds=time.time()-started,probe_depth=3,probe_nodes=2000,summary=summary,
       limitations=['Sampled strata; not a census of all training games.',
         'Historical probe flags/TT states unavailable; re-proved loss is retrospective, not an original-search verdict.',

@@ -1,0 +1,67 @@
+# Does deeper AlphaZero labeling teach the signed NNUE to choose a better defense?
+
+**Result.** The 256-simulation labels were sufficient for this defense task. Across 188 held-out games, grading the same 100 training pairs at 1,024 simulations changed the mean teacher-scored value of the student's searched choice by **−0.0121 percentage points** (paired 95% interval **−0.0343 to +0.0016**). Both newly trained models gained against the previous signed model on this test. In the subsequent paired 250 ms match, the shallow-label model scored 47.40% against the previous signed model (paired 95% interval 40.89%–53.65%). [Results](../results/screened-defenses642/results.json)
+
+## Experiment
+
+The previous defense study found few positions where two defenses received meaningfully different ordinary scores. This experiment screens new training games with the frozen iteration-642 teacher, spends the larger training budget only on passing pairs, and measures what that screen misses on randomly reserved games. The primary comparison changes one training input, the budget used to label the same 100 defense pairs. [Previous defense study](surviving-defenses642.md) · [Frozen split, stopping rule and endpoint](../results/screened-defenses642/config.json)
+
+The source is 4,096 complete lishogi-rule games, seeds 1394200–1398295. Ten uniformly sampled legal opening plies precede handcrafted alpha-beta play at depth 2 with QDepth 1. The referee enforces royal-capture endings, fourfold repetition and a 1,000-ply limit. Before generation, a seeded shuffle assigned 512 complete games to the holdout and fixed the order of the other 3,584. The scanner finds a lion or promoted kirin approaching to within two king steps of an opposing royal. Eligible defenses capture that lion or move the threatened king or crown prince out of range of all enemy lions. Both moves must lead to distinct continuing positions and survive every immediate legal reply. We sample an encounter and two defenses per eligible game independently of the teacher. Protected openings, boards and their effective NNUE input keys are checked against earlier data. [Selection implementation](screened_defenses642.py) · [Coverage and game digest](../results/screened-defenses642/selection.json)
+
+We stopped screening at the first 100 training games where both 256-simulation searches returned ordinary values and the two defender scores differed by at least 0.01 on the 0–1 expected-points scale. Both defenses then received fresh 64- and 1,024-simulation searches. Every eligible reserved pair received both 256- and 1,024-simulation labels regardless of the screen. Each search reconstructs the original full move history, uses seed 642 and batch size one. Defender points are one minus the opponent's expected points. A teacher-reported forced win for the opponent scores zero for the defense, and an all-root-moves-lost result for the opponent scores one. The archive preserves the raw score, proof flags, visits and chosen reply. [Teacher settings and hashes](../results/screened-defenses642/provenance/config.json) · [Screened training candidates](../results/screened-defenses642/screen.json.gz) · [Deep labels](../results/screened-defenses642/labels.json.gz)
+
+Both training arms reuse 1,766 previous training roots and append each accepted pair once. Each starts from the same material-prior network and uses the signed width-16 evaluator, fixed material channel, ±284.375 cp residual cap, 16 Adam epochs, and the previous training temperature. The 64-simulation score supplies the shared confidence input to the ranking loss. The target for the added positions comes from 256 or 1,024 simulations. Every accepted pair enters both fits, including any where the deeper teacher finds a forced outcome. Padding is masked in both losses. Three matched training seeds produce six exported networks. The prior comparator uses the signed NNUE trained on the original 1,766 roots. [Trainer and measurement](screened_defenses_fit642.py) · [Training configuration](../results/screened-defenses642/models/config.json)
+
+The primary endpoint averages the 1,024-simulation expected points of each model's chosen defense across **all** reserved pairs, using two child plies of full-history alpha-beta with QDepth 2, PVS off, and the same two candidates for each model. A tied search earns the mean value of its two options. We subtract the shallow-label arm from the deep-label arm within the same game and training seed, average the three seeds, and bootstrap whole games 10,000 times. The interval is conditional on these fits. Secondary measures include static choices, agreement on pairs with an ordinary deep gap of at least one percentage point, earlier broad validation, and comparison with the prior model. A teacher preference measures this teacher's judgment between the two sampled moves. An equal-clock match would measure playing strength.
+
+## Sampling and labeling yield
+
+Generation took 517.68 seconds for 1,160,691 plies. Replaying the games found 5,730 approaches in 2,165 games. Of the 4,096 games, 1,574 supplied two distinct viable defenses. They split into 1,386 training candidates and 188 reserved cases. The other 324 reserved games had no qualifying pair. Screening the first 686 training candidates yielded the fixed 100 cases (14.6%) and avoided deep grading on the other 586. [Game-generation receipt](../results/screened-defenses642/generation.json) · [Selected games and full histories](../results/screened-defenses642/plan.json.gz)
+
+Of the 100 passing training pairs, 83 still had an ordinary gap of at least one percentage point at 1,024 simulations. All 83 kept the same preferred move. Among all 100, the deeper teacher kept its preference on 98 and reversed it on two. Median absolute separation was 2.89 percentage points at 256 and 2.66 at 1,024. All 200 deep training labels were ordinary. This left little new move-ordering information in the deeper labels, although their numerical estimates differed.
+
+## What the screen missed
+
+On the independent holdout, the four cells were 20 pairs passing both budgets, one passing only at 256, four passing only at 1,024, and 163 passing neither. This gives 20/21 precision (95.2%) and 20/24 recall (83.3%) for the one-point ordinary deep gap. The preferred defense agreed at both budgets on all 20 jointly passing cases. The largest missed gap occurred in game 1394247 at ply 219. At 256 simulations, **6a7a** and **6a7b** earned 41.07% and 40.99% defender points. At 1,024 those values were 43.57% and 41.11%, a 2.46-point gap. The move ordering was already correct, while the screen underestimated the size of the difference. [All held-out labels](../results/screened-defenses642/labels.json.gz)
+
+## What changed in alpha-beta search
+
+| Signed-16 training | Expected points of two-ply choice, all 188 games | Two-ply agreement, 24 ordinary deep gaps ≥1 point | Static agreement, same 24 | Broad static agreement, 463 earlier pairs |
+|---|---:|---:|---:|---:|
+| Previous 1,766 roots | 22.5414% | 70.83% | 72.92% | 47.73% |
+| Add 100 pairs at 256 | 22.6454% | 77.08% | 69.44% | 47.70% |
+| Add the same 100 at 1,024 | 22.6333% | 75.69% | 68.75% | 47.88% |
+
+The deeper targets changed the two-ply defense choice or tie status in 16 of 188 games for at least one paired seed. The all-game primary effects by seed were +0.0049, −0.0262 and −0.0150 percentage points. On the 24 separated ordinary pairs, deeper-label agreement changed by −1.39 points (paired interval −4.17 to 0.00). On 89 of the 188 games the deep teacher reported forced wins against both candidate defenses, which makes their expected-point targets identical. The sample covers defenses to lion approaches in handcrafted self-play, and students choose between two preselected legal moves. [Per-game searched and static scores](../results/screened-defenses642/predictions.json.gz)
+
+Compared with the previous signed model, adding the shallow-labeled pairs improved two-ply defender points by +0.1040 percentage points (paired interval +0.0295 to +0.2022). Adding the deeper labels gave +0.0919 (+0.0205 to +0.1877). These secondary comparisons also change the number of optimizer steps at fixed epochs. The controlled deep-versus-shallow comparison has equal optimizer steps. These measurements motivated the paired 250 ms/move match below. [Model hashes, estimates and intervals](../results/screened-defenses642/results.json)
+
+## Cost and verification
+
+Labeling took 1,036.49 seconds elapsed on 12 pinned cores. The 686 training screens consumed 3,087.53 summed teacher-search seconds. Relabeling the 200 accepted children at 1,024 cost another 3,955.71 summed seconds. The full experiment used 2,524 distinct teacher searches including the holdout and the low-budget training labels. Six single-core fits and exports took 5.29 seconds in total, with 18.13 seconds for static and searched student evaluations. Each export passed the engine regression suite. The C++ evaluator agreed with the independent integer reference on 9,636 distinct real child/model checks. The audit reproduced the stopping point, all labels' perspectives and budgets, the nine model hashes, and the paired result. It also restarted the teacher and reproduced both 256-simulation searches on the first accepted game. [Label receipt](../results/screened-defenses642/label-summary.json) · [Independent verification](../results/screened-defenses642/verification.json)
+
+## Paired playing-strength match at 250 ms
+
+The challenger is the 256-label signed-16 export trained on 1,866 roots, and the opponent is its previous signed-16 counterpart trained on 1,766. We fixed the first training seed, 1234200, for both. The two exports have SHA-256 prefixes a1db84b3de6056 and c9790d84c59c22. Both use the same alpha-beta executable and search options (QDepth 2, Advance 2, PVS off and FastQLeaf off). The prespecified sample is 96 fresh ten-ply legal openings, seeds 1434200–1434295, with both color assignments played on the same core. Each move gets 250 ms elapsed time plus 40 ms of referee grace. Board endings and engine resignation are decisive when a winner is specified. Fourfold repetition and the 1,000-ply cap are draws, and a time forfeit is a loss. The referee uses lishogi rules with no evaluation-score adjudication. [Frozen file and opening manifest](../results/screened-defenses642/match/config.json)
+
+Twelve games can run simultaneously on separate physical cores 4–15 of a shared Ryzen 9 9955HX. Each engine is single-threaded and uses CPU inference. The primary outcome is the challenger's wins plus half its draws divided by 192. Uncertainty is the fixed-sample 95% percentile interval over 50,000 resamples of the 96 complete opening pairs, seed 1444200. The decision rule favors an engine if the interval excludes 50%. [Resumable match and replay driver](screened_defense_match642.py)
+
+**Match result.** The 256-label model won 87, drew 8 and lost 97. Its 91 points from 192 games give a score of **47.40%**, with a paired 95% interval of **40.89%–53.65%**. Across the 96 two-game openings it won 20 pairs, tied 51 and lost 25. It scored 50/96 as sente (48 wins, 4 draws, 44 losses) and 41/96 as gote (39 wins, 4 draws, 53 losses). The previous signed model scored 52.60% overall. The interval includes an even match, so this test leaves their playing-strength ordering unresolved. Keep the previous signed model as the baseline. The gain on the earlier two-defense task has yet to translate into a demonstrated full-game gain. These results cover the frozen seed, CPU, opening distribution and time control. [Match summary](../results/screened-defenses642/match/summary.json)
+
+All 192 games passed independent referee replay through the first terminal ply. There were zero time forfeits or resignations. The endings were 164 royal captures eliminating the last royal, 20 bare-king outcomes, four repetitions and four move-limit draws. Median completed search depth was 3 for both models. The new model searched 759,305 nodes/second and the prior searched 760,442. Each used 2.26 hours of summed move-decision time. An independent tally reproduced the score and paired interval from the archived games, and verified the two exports against the training results. [Game histories and search traces](../results/screened-defenses642/match/games.json.gz)
+
+## Reproduce
+
+Run from the chushogi checkout with the previous study's engine builds, archived training data, and frozen checkpoint at /home/ei/Downloads/iter_0642.pt. All runs used CPU inference on a Ryzen 9 9955HX. Generation resumes by game, labeling by pair and completed budgets, and training by verified export. The match resumes by completed game. Both the labeling driver and the match driver accept --status.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+py=/tmp/chu-research-env/bin/python
+run=research/runs/screened-defenses642
+"$py" research/experiments/screened_defense_design642.py
+nice -n 10 taskset -c 4-15 "$py" -u research/experiments/searched_trajectories.py "$run/trajectories" --games 4096 --seed 1394200 --workers 12
+nice -n 10 taskset -c 4-15 "$py" -u research/experiments/screened_defenses642.py
+nice -n 10 taskset -c 4 "$py" -u research/experiments/screened_defenses_fit642.py
+nice -n 10 taskset -c 2 "$py" research/diagnostics/check_screened_defenses642.py
+nice -n 10 taskset -c 4-15 "$py" -u research/experiments/screened_defense_match642.py
+```

@@ -1,0 +1,10 @@
+{
+  "frozen_path": "research/runs/teachers/f362a57b7202ef11aa4410485ec06ee43ac16bc3c8b9766f93eb128472b72994/iter_0842.pt",
+  "iteration": 842,
+  "name": "iter_0842.pt",
+  "selection": "designated current best by checkpoint provider",
+  "sha256": "f362a57b7202ef11aa4410485ec06ee43ac16bc3c8b9766f93eb128472b72994",
+  "source_path": "/home/ei/Downloads/iter_0842.pt",
+  "step": 168600,
+  "verification": "research/results/teacher-842/config.json"
+}

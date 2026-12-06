@@ -59,9 +59,8 @@ bool counterStrikeBanned(const Position& pos, int from, int sq) {
     return true;
 }
 
-template <RuleSet R>
-std::vector<Move> generate(const Position& pos) {
-  std::vector<Move> out;
+template <RuleSet R, bool FirstOnly>
+bool generate(const Position& pos, std::vector<Move>& out) {
   const Color us = pos.sideToMove;
   const Color them = !us;
 
@@ -72,38 +71,6 @@ std::vector<Move> generate(const Position& pos) {
     const RoleMoves& rm = roleMoves()[role];
     const bool lion = isLion(role);
 
-    // Direct moves (steps and jumps).
-    std::vector<int> shortDests;
-    for (Dir d : rm.direct) {
-      Dir p = physical(d, us);
-      int x = sqX(s) + p.dx, y = sqY(s) + p.dy;
-      if (!onBoard(x, y)) continue;
-      int t = makeSq(x, y);
-      uint8_t occ = pos.board[t];
-      if (!occ || colorOf(occ) != us) shortDests.push_back(t);
-    }
-    // Sliding moves.
-    std::vector<int> slideDests;
-    for (Dir d : rm.proj) {
-      Dir u = physical(d, us);
-      int x = sqX(s) + u.dx, y = sqY(s) + u.dy;
-      while (onBoard(x, y)) {
-        int t = makeSq(x, y);
-        uint8_t occ = pos.board[t];
-        if (!occ) {
-          slideDests.push_back(t);
-        } else {
-          if (colorOf(occ) != us) slideDests.push_back(t);
-          break;
-        }
-        x += u.dx;
-        y += u.dy;
-      }
-    }
-
-    // moveFilter: lion-capture restrictions on single (one-destination) moves.
-    std::vector<int> dests;
-    dests.reserve(shortDests.size() + slideDests.size());
     auto keepSingle = [&](int d) {
       if (lion) {
         uint8_t occ = pos.board[d];
@@ -115,23 +82,58 @@ std::vector<Move> generate(const Position& pos) {
       }
       return !counterStrikeBanned<R>(pos, s, d);
     };
-    for (int d : shortDests)
-      if (keepSingle(d)) dests.push_back(d);
-    for (int d : slideDests)
-      if (keepSingle(d)) dests.push_back(d);
-
-    // Ordinary and promoting single moves.
-    for (int d : dests) {
+    auto emitSingle = [&](int d) {
+      if (!keepSingle(d)) return false;
+      if constexpr (FirstOnly) return true;
       out.push_back({static_cast<int16_t>(s), kNoSquare,
                      static_cast<int16_t>(d), false});
       if (mayPromote<R>(role, us, s, d, pos.board[d] != 0))
         out.push_back({static_cast<int16_t>(s), kNoSquare,
                        static_cast<int16_t>(d), true});
+      return false;
+    };
+
+    // Direct moves (steps and jumps).
+    // Only lion-power pieces revisit the direct destinations on a second step.
+    std::array<int, kSquares> shortDests;
+    int directCount = 0;
+    for (Dir d : rm.direct) {
+      Dir p = physical(d, us);
+      int x = sqX(s) + p.dx, y = sqY(s) + p.dy;
+      if (!onBoard(x, y)) continue;
+      int t = makeSq(x, y);
+      uint8_t occ = pos.board[t];
+      if (!occ || colorOf(occ) != us) {
+        if (emitSingle(t)) return true;
+        if (hasLionPower(role)) shortDests[directCount++] = t;
+      }
+    }
+    // Sliding moves.
+    for (Dir d : rm.proj) {
+      Dir u = physical(d, us);
+      int x = sqX(s) + u.dx, y = sqY(s) + u.dy;
+      while (onBoard(x, y)) {
+        int t = makeSq(x, y);
+        uint8_t occ = pos.board[t];
+        if (!occ) {
+          if (emitSingle(t)) return true;
+        } else {
+          if (colorOf(occ) != us && emitSingle(t)) return true;
+          break;
+        }
+        x += u.dx;
+        y += u.dy;
+      }
     }
 
     // Two-step moves of lion-power pieces.
+    // Every legal double move has a legal first single step. A lion's
+    // adjacent capture is unrestricted; falcon and eagle also check the
+    // counter-strike ban on that first square. This includes returns/passes.
+    if constexpr (FirstOnly) continue;
     if (!hasLionPower(role)) continue;
-    for (int ms : shortDests) {
+    for (int i = 0; i < directCount; ++i) {
+      int ms = shortDests[i];
       if (dist(s, ms) != 1) continue;  // first step must be adjacent
       // R-L4 (delta row 2): the ban covers every step of a double move. A
       // horned falcon or soaring eagle that may not take the lion on the mid
@@ -144,7 +146,8 @@ std::vector<Move> generate(const Position& pos) {
       // always included once the mid step itself is playable.
       out.push_back({static_cast<int16_t>(s), static_cast<int16_t>(ms),
                      static_cast<int16_t>(s), false});
-      for (int d : shortDests) {
+      for (int j = 0; j < directCount; ++j) {
+        int d = shortDests[j];
         if (dist(d, ms) != 1) continue;
         const uint8_t occ = pos.board[d];
         if (lion) {
@@ -178,14 +181,22 @@ std::vector<Move> generate(const Position& pos) {
       }
     }
   }
-  return out;
+  return !out.empty();
 }
 
 }  // namespace
 
 std::vector<Move> generateLegal(const Position& pos) {
-  return pos.rules == RuleSet::JCSA ? generate<RuleSet::JCSA>(pos)
-                                    : generate<RuleSet::Lishogi>(pos);
+  std::vector<Move> moves;
+  if (pos.rules == RuleSet::JCSA) generate<RuleSet::JCSA, false>(pos, moves);
+  else generate<RuleSet::Lishogi, false>(pos, moves);
+  return moves;
+}
+
+bool hasLegalMove(const Position& pos) {
+  std::vector<Move> unused;
+  return pos.rules == RuleSet::JCSA ? generate<RuleSet::JCSA, true>(pos, unused)
+                                    : generate<RuleSet::Lishogi, true>(pos, unused);
 }
 
 bool isLegal(const Position& pos, const Move& m) {

@@ -1,0 +1,19 @@
+# Search cost of wider chu shogi NNUE accumulators
+
+The promoted signed-16 evaluation ran in a research build at widths 16, 64, 256, 1,024 and 2,048. Extra input columns and readout weights were filled with zeros. This holds evaluation exactly constant and measures what widening the existing implementation costs at a fixed search depth. The playing engine and both players in the AlphaZero rematch use their frozen binaries. The wider files and diagnostic binaries were temporary.
+
+| Channels | Signed export (MiB) | Nodes/s | Throughput relative to 16 |
+|---:|---:|---:|---:|
+| 16 | 0.18 | 255,515 | 100.0% |
+| 64 | 0.71 | 243,737 | 95.4% |
+| 256 | 2.83 | 206,778 | 80.9% |
+| 1,024 | 11.33 | 128,030 | 50.1% |
+| 2,048 | 22.66 | 85,029 | 33.3% |
+
+Every export searched the same 59,140 nodes across 12 development positions, with identical moves, scores, completed depths, quiescence counts and transposition hits. Native incremental and full-refresh checksums agreed over 1,359 legal children at each width. Four interleaved passes used one Ryzen 9 9955HX thread pinned to CPU 1, GCC 15.2 with the repository's ordinary -O2 settings, depth 2, quiescence depth 2, PVS off, and no root guard. The roots start with empty history. Roots were taken at every third index of the prior 36-position throughput suite. Host workloads ran concurrently on other CPUs and could share hardware resources. The table uses median search elapsed time, excluding network loading and root construction. Process CPU time gives relative rates of 95.3%, 80.9%, 50.0% and 33.2% for the larger widths. Absolute rates depend on position mix, search settings, processor load and implementation. [Raw measurements and source hashes](../results/wide-cost642.json)
+
+The earlier 50,000-position raw-value distillation from checkpoint 642 trained both widths at three seeds and two learning rates. At 250 ms the selected 16-channel student scored 20 wins, 3 draws and 9 losses against the 64-channel student. Its 67.2% score had a paired 95% interval of 33.2%–100%. On 48 held-out games, expected-score error was 4.31 points at width 16 and 4.51 at 64. In the later capped-material search-label trial, held-out move ordering was 47.19% versus 45.39% at the doubled cap, with a paired width difference compatible with either model leading. These experiments concern the weights, labels and optimization recipes fitted at the time. [Raw-value student match](distill642.md) · [Search-label comparison](width-cap642.md)
+
+With 5,800 input rows plus one linear readout there are 5,940,224 int16 coefficients at width 1,024. The present training recipe allocates 364 integer units in total absolute output weight across the residual channels, bounding the correction at ±284.375 cp. With 1,023 residual channels, at most 364 could contribute directly to the score under this readout. A capacity experiment can increase the precision of the readout while keeping that same physical cap. First compare the revised readout against the current width-16 control, then fit widths 16, 256 and 1,024 with identical inputs, game splits, seeds and selection. Compare exported integer quality and run equal-clock games for qualifying models. A deeper output network and material-phase routing are separate experiments. [Historical width and cap fits](width-cap642.md) · [Frozen model and training coverage](../results/supervision-rematch642/ARCHITECTURE.md)
+
+To reproduce on the same host from the repository root, run `nice -n 7 python3 research/diagnostics/wide_cost642.py /tmp/chu-wide-cost.json --cpu 1`. The driver builds four temporary versions of the native lab from the same sources and selects the appropriate width at compile time. It verifies matching searches before reporting the rates. All five models implement exactly the same learned evaluation, so playing strength at those widths requires a trained comparison.

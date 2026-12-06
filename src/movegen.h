@@ -36,6 +36,9 @@ namespace chu {
 // All legal moves for the side to move, under pos.rules.
 std::vector<Move> generateLegal(const Position& pos);
 
+// Same as !generateLegal(pos).empty(), stopping at the first legal move.
+bool hasLegalMove(const Position& pos);
+
 // True if `m` is among the legal moves (used when replaying ordered USI move
 // lists through the conversion layer).
 bool isLegal(const Position& pos, const Move& m);

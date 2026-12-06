@@ -100,6 +100,27 @@ random-games: $(BIN)
 	python3 tools/random_match.py --games $(GAMES) --seed $(SEED) --binary ./$(BIN) --output random_games
 
 clean:
-	rm -f $(BIN) libchushogi.a $(LIBOBJ)
+	rm -f $(BIN) libchushogi.a $(LIBOBJ) chushogi-ab ab-tests ab-lab
 
 .PHONY: test clean random-games cases az-search-value-test az-sampling-test az-usi-sampling-test az-root-safety-test az-repetition-guard-test
+
+ABOPT ?= -O3 -march=native
+ABCORE := src/types.cpp src/position.cpp src/sfen.cpp src/usi.cpp src/movegen.cpp src/status.cpp src/ab/state.cpp src/ab/search.cpp src/ab/solve.cpp
+ABHDR := $(wildcard src/*.h src/ab/*.h)
+chushogi-ab: $(ABCORE) $(ABHDR) src/ab/main.cpp
+	$(CXX) $(CXXFLAGS) $(ABOPT) -pthread -o $@ $(ABCORE) src/ab/main.cpp
+
+ab-lab: $(ABCORE) $(ABHDR) research/lab.cpp
+	$(CXX) $(CXXFLAGS) $(ABOPT) -pthread -Isrc -o $@ $(ABCORE) research/lab.cpp
+
+ab-tests: $(ABCORE) $(ABHDR) tests/ab_test.cpp
+	$(CXX) $(CXXFLAGS) $(ABOPT) -pthread -Isrc -o $@ $(ABCORE) tests/ab_test.cpp
+
+ab-test: ab-tests chushogi-ab
+	./ab-tests
+	./ab-tests research/models/color16.nnue
+	./ab-tests research/models/az542-signed64.nnue
+	python3 tests/ab_protocol_test.py
+	python3 tests/ab_color_test.py
+
+.PHONY: ab-test

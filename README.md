@@ -6,6 +6,18 @@ testing). Behavior was implemented to match lishogi's scalashogi engine move
 for move, including the lion-trading rules and the chu-shogi-specific third
 SFEN field.
 
+## Alpha-beta player
+
+Build the single-threaded or parallel USI-Chu player with `make chushogi-ab`.
+It starts with a handcrafted evaluation. Two trained 16-unit NNUE networks,
+search and rule tests, paired elapsed-time tournament runner, training commands,
+and measurements are included. See [the engine guide](research/README.md)
+and [the experiment log](research/EXPERIMENTS.md). The trained AlphaZero
+comparison covers 256 paired-color games at two elapsed-time controls on CPU.
+[Match results and replayable records](research/results/iter0542/REPORT.md).
+The [color-separated NNUE experiment](research/experiments/color16.md)
+compares the two network feature sets using the same search.
+
 ## Pipeline
 
 As requested, the program is built around an explicit conversion layer:

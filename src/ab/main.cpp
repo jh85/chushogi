@@ -21,7 +21,7 @@ int main() {
   std::vector<std::string> previous;
   std::unique_ptr<Network> net;
   bool valid = false, ended = false, pvs = false, fastQLeaf = false;
-  int qdepth = 3, advance = 2, threads = 1, rootGuardNodes = 0;
+  int qdepth = 3, advance = 2, threads = 1, rootGuardNodes = 0, moveTimeMs = 0;
   std::atomic<bool> stop{false};
   Search search(stop);
   std::thread worker;
@@ -47,7 +47,8 @@ int main() {
                      "option name Threads type spin default 1 min 1 max 16\n"
                      "option name PVS type check default false\n"
                      "option name RootGuardNodes type spin default 0 min 0 max 1000000\n"
-                     "option name FastQLeaf type check default false\nusiok\n";
+                     "option name FastQLeaf type check default false\n"
+                     "option name MoveTimeMs type spin default 0 min 0 max 600000\nusiok\n";
       } else if (cmd == "isready") std::cout << "readyok\n";
       else if (cmd == "setoption") {
         std::string name, value;
@@ -65,6 +66,7 @@ int main() {
         else if (name == "PVS") pvs = value == "true";
         else if (name == "RootGuardNodes") rootGuardNodes = std::clamp(std::stoi(value), 0, 1000000);
         else if (name == "FastQLeaf") fastQLeaf = value == "true";
+        else if (name == "MoveTimeMs") moveTimeMs = std::clamp(std::stoi(value), 0, 600000);
       } else if (cmd == "usinewgame" || cmd == "gameover") {
         valid = false;
         ended = cmd == "gameover";
@@ -117,7 +119,12 @@ int main() {
         auto byo = number(t, "byoyomi", 0);
         if (l.ms < 0 && (rest >= 0 || byo)) {
           rest = std::max<int64_t>(0, rest);
-          l.ms = std::min(rest / 30 + inc * 3 / 4, rest / 2) + byo * 9 / 10;
+          if (moveTimeMs > 0) {
+            int64_t cap = std::max<int64_t>(100, rest / 2 + byo * 9 / 10);
+            l.ms = std::min<int64_t>(moveTimeMs, cap);
+          } else {
+            l.ms = std::min(rest / 30 + inc * 3 / 4, rest / 2) + byo * 9 / 10;
+          }
         }
         stop = false;
         worker = std::thread([&, l, tail] {

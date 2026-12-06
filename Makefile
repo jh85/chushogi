@@ -100,7 +100,7 @@ random-games: $(BIN)
 	python3 tools/random_match.py --games $(GAMES) --seed $(SEED) --binary ./$(BIN) --output random_games
 
 clean:
-	rm -f $(BIN) libchushogi.a $(LIBOBJ) chushogi-ab ab-tests ab-lab
+	rm -f $(BIN) libchushogi.a $(LIBOBJ) chushogi-ab chushogi-ab-w1024 ab-tests ab-lab
 
 .PHONY: test clean random-games cases az-search-value-test az-sampling-test az-usi-sampling-test az-root-safety-test az-repetition-guard-test
 
@@ -109,6 +109,9 @@ ABCORE := src/types.cpp src/position.cpp src/sfen.cpp src/usi.cpp src/movegen.cp
 ABHDR := $(wildcard src/*.h src/ab/*.h)
 chushogi-ab: $(ABCORE) $(ABHDR) src/ab/main.cpp
 	$(CXX) $(CXXFLAGS) $(ABOPT) -pthread -o $@ $(ABCORE) src/ab/main.cpp
+
+chushogi-ab-w1024: $(ABCORE) $(ABHDR) src/ab/main.cpp
+	$(CXX) $(CXXFLAGS) $(ABOPT) -DCHU_NNUE_WIDE_WIDTH=1024 -pthread -o $@ $(ABCORE) src/ab/main.cpp
 
 ab-lab: $(ABCORE) $(ABHDR) research/lab.cpp
 	$(CXX) $(CXXFLAGS) $(ABOPT) -pthread -Isrc -o $@ $(ABCORE) research/lab.cpp

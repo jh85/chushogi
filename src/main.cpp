@@ -16,7 +16,7 @@
 //       an illegal move is a fatal error.
 //   legal   -> prints "legal <usi1> <usi2> ..." (all legal moves, USI format)
 //   sfen    -> prints "sfen <board> <b|w> <lioncap|-> <num>" (current state)
-//   status  -> prints "status <playing|royalslost|bareking|stalemate|draw>
+//   status  -> prints "status <playing|royalslost|bareking|stalemate|draw|checkmate>
 //              [sente|gote]" (game-end evaluation of the current position)
 //   seed <n>           -> seeds the random generator (for `go random`)
 //   rules <lishogi|jcsa> -> sets the rule set for the current position and

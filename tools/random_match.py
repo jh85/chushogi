@@ -101,7 +101,8 @@ def play_game(binary, game_id, initial_sfen, seed_sente, seed_gote):
                     "status": {"bareking": "bareKing",
                                "royalslost": "royalsLost",
                                "stalemate": "stalemate",
-                               "draw": "draw"}[name],
+                               "draw": "draw",
+                               "checkmate": "checkmate"}[name],
                     "winner": status[1] if len(status) > 1 else None,
                     "end_reason": name,
                 }

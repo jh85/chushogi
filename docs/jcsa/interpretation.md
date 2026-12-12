@@ -112,4 +112,8 @@ capture") and report the other as a sensitivity item: a complete one-ply retract
 10 344 sampled boards on which the side not to move has a single, attacked royal that
 would be mated on its turn found no un-mated predecessor for 3 117 of 39 593 sampled
 boards, so at least 7.87 % (3σ interval 7.47–8.29 %) of the non-terminal positions would
-be unreachable under the checkmate ending.
+be unreachable under the checkmate ending. **The referee (`chushogi` in JCSA mode) and
+server implement the mate reading** (requiring the royal(s) to be under immediate capture
+threat, with promotion to a crown prince and capture of the opponent's last royal(s)
+counted as escapes, and two-royal mate requiring an unstoppable single-move capture of
+both royals; cases C18–C18c), while the count paper keeps the capture reading.

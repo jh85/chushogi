@@ -3,10 +3,13 @@
 //   BareKing    - one side was reduced to a lone royal under the baring rule
 //   Stalemate   - side to move has no legal moves (loses)
 //   Draw        - insufficient material (only two royals, no checks)
+//   Checkmate   - under RuleSet::JCSA, the side to move's royal(s) are under
+//                 immediate capture threat and no legal move escapes (R-E1)
 // Repetition/perpetual-check outcomes are history-dependent and therefore
 // out of scope (they cannot be computed from a single position).
 // Under RuleSet::JCSA (Position::rules) the baring rule needs exactly one
-// counting piece besides the royal (R-E4); the other outcomes are the same.
+// counting piece besides the royal (R-E4) and checkmate ends the game (R-E1);
+// the other outcomes are the same.
 
 #pragma once
 
@@ -14,7 +17,7 @@
 
 namespace chu {
 
-enum class GameEnd { Playing, RoyalsLost, BareKing, Stalemate, Draw };
+enum class GameEnd { Playing, RoyalsLost, BareKing, Stalemate, Draw, Checkmate };
 
 struct StatusResult {
   GameEnd end = GameEnd::Playing;

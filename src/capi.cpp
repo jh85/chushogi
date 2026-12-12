@@ -115,6 +115,7 @@ int chu_status(const chu_pos* pos, int* winner) {
       case chu::GameEnd::BareKing: return CHU_BAREKING;
       case chu::GameEnd::Stalemate: return CHU_STALEMATE;
       case chu::GameEnd::Draw: return CHU_DRAW;
+      case chu::GameEnd::Checkmate: return CHU_CHECKMATE;
     }
     return CHU_EINTERNAL;
   } catch (...) {

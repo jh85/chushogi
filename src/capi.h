@@ -35,6 +35,7 @@ typedef struct chu_pos chu_pos;
 #define CHU_BAREKING 2
 #define CHU_STALEMATE 3
 #define CHU_DRAW 4
+#define CHU_CHECKMATE 5
 
 /* Buffer sizes that always suffice. */
 #define CHU_SFEN_CAP 512

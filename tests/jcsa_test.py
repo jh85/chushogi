@@ -126,6 +126,72 @@ EXTRA = [
     ("R-E4.pawn-not-counted",
      "12/12/12/12/6k5/4G7/6K5/2P9/12/12/12/12 w - 1",
      "(status)", "bareking", "bareking"),
+    # R-E1: single-royal checkmate vs escape twin.
+    ("R-E1.single-royal-escape",
+     "11k/10Q1/12/12/12/12/12/12/12/12/12/g10K w - 1",
+     "(status)", "playing", "playing"),
+    ("R-E1.zero-move-stalemate-control",
+     "K11/G11/12/12/12/12/12/12/12/12/10pp/10pk w - 1",
+     "(status)", "stalemate", "stalemate"),
+    # D13a: promoting drunk elephant to crown prince escapes single-royal mate,
+    # unless both king and new prince are capturable in one double move.
+    ("R-E1.prince-promotion-escape",
+     "11k/10Q1/9G2/12/12/12/12/e11/12/12/12/11K w - 1",
+     "(status)", "playing", "playing"),
+    ("R-E1.prince-promotion-lion-double-threat",
+     "K11/12/12/12/12/12/12/12/12/8p1pG/8pepN/8pPk1 w - 1",
+     "(status)", "playing", "checkmate"),
+    # Same with Falcon (+H) vs Kirin (O) on 1l (both jump 1l->1j to check k,
+    # only Falcon threatens both k(1j) and newly promoted +e(1k) via 1l1k1j),
+    # and Eagle (+D) vs Phoenix (X) on 3l (both jump 3l->1j, only Eagle
+    # threatens both k(1j) and newly promoted +e(2k) via 3l2k1j).
+    ("R-E1.prince-promotion-falcon-double-threat",
+     "10R1/12/12/12/12/12/12/12/R11/10ek/11P/K9G+H w - 1",
+     "(status)", "playing", "checkmate"),
+    ("R-E1.prince-promotion-falcon-control-kirin",
+     "10R1/12/12/12/12/12/12/12/R11/10ek/11P/K9GO w - 1",
+     "(status)", "playing", "playing"),
+    ("R-E1.prince-promotion-eagle-double-threat",
+     "12/12/12/12/12/12/12/12/R11/10ek/10P1/K8+D1G w - 1",
+     "(status)", "playing", "checkmate"),
+    ("R-E1.prince-promotion-eagle-control-phoenix",
+     "12/12/12/12/12/12/12/12/R11/10ek/10P1/K8X1G w - 1",
+     "(status)", "playing", "playing"),
+    # D13b: capturing the opponent's last royal is an escape (wins at once).
+    ("R-E1.counter-capture-enemy-royal",
+     "11k/10Q1/9G2/12/12/12/12/12/12/12/12/r10K w - 1",
+     "(status)", "playing", "playing"),
+    # R-E2: two royals (king + prince): single threat plays on; double threat
+    # with no saving move is checkmate; 0 legal moves without double threat
+    # stays stalemate.
+    ("R-E2.two-royals-single-threat",
+     "11k/10Q1/9G2/12/12/12/12/12/12/12/12/+e10K w - 1",
+     "(status)", "playing", "playing"),
+    ("R-E2.two-royals-double-threat-mate",
+     "K11/12/12/12/12/12/12/12/12/12/9p+ON/9p+ek w - 1",
+     "(status)", "playing", "checkmate"),
+    ("R-E2.two-royals-double-threat-escape",
+     "K11/12/12/12/12/12/12/12/12/12/9ppN/9p+ek w - 1",
+     "(status)", "playing", "playing"),
+    ("R-E2.two-royals-zero-move-no-double-threat",
+     "K11/12/12/12/12/12/12/12/12/9X2/pp8pp/+ep8pk w - 1",
+     "(status)", "stalemate", "stalemate"),
+    # Bare-king keeps priority over checkmate; with 3 Sente pieces JCSA does
+    # not bare, so checkmate fires instead.
+    ("R-E4.bare-before-mate",
+     "9Q1k/12/11K/12/12/12/12/12/12/12/12/12 w - 1",
+     "(status)", "bareking", "bareking"),
+    ("R-E4.three-pieces-not-bare-so-mate",
+     "9Q1k/12/11K/12/12/12/12/12/12/12/12/S11 w - 1",
+     "(status)", "bareking", "checkmate"),
+    # Sakishishi removes the only capture of the checking protected lion -> mate;
+    # without a foot (Okazaki rule), JCSA allows the capture -> playing.
+    ("R-E1.sakishishi-blocks-escape-foot",
+     "8GN1k/12/11G/12/12/12/12/12/12/12/K11/9r2 w 6f 2",
+     "(status)", "playing", "checkmate"),
+    ("R-E1.sakishishi-no-foot-escapes",
+     "9N1k/12/11G/12/12/12/12/12/12/12/K11/9r2 w 6f 2",
+     "(status)", "playing", "playing"),
 ]
 
 SQUARE = re.compile(r"\d+[a-l]")
@@ -172,8 +238,8 @@ def expected_status(verdict, sfen):
     """The status line for a spec verdict such as "draw (jishogi)"."""
     word = verdict.split()[0]
     board, turn = sfen.split()[:2]
-    if word == "stalemate":
-        return f"status stalemate {'gote' if turn == 'b' else 'sente'}"
+    if word in ("stalemate", "checkmate"):
+        return f"status {word} {'gote' if turn == 'b' else 'sente'}"
     if word == "bareking":
         sente = sum(c.isupper() for c in board)
         gote = sum(c.islower() for c in board)

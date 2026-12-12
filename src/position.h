@@ -86,14 +86,15 @@ inline bool zonePromotion(Color c, int from, int to, bool capture) {
   return false;
 }
 
-// Chushogi.canPromote (lishogi rules): zonePromotion, or a pawn/lance
-// reaching the last rank (even inside the zone). The move generator applies
-// Position::rules instead.
-inline bool canPromote(Role role, Color c, int from, int to, bool capture) {
+// Chushogi.canPromote: zonePromotion, or the last-rank exception (pawn and
+// lance under lishogi; pawn only under JCSA, R-P3/R-P4).
+inline bool canPromote(Role role, Color c, int from, int to, bool capture,
+                       RuleSet rules = RuleSet::Lishogi) {
   if (promoteRole(role) < 0) return false;
   if (zonePromotion(c, from, to, capture)) return true;
-  if ((role == Pawn || role == Lance) && sqY(to) == backrankY(c)) return true;
-  return false;
+  const bool backrankExempt =
+      rules == RuleSet::JCSA ? role == Pawn : (role == Pawn || role == Lance);
+  return backrankExempt && sqY(to) == backrankY(c);
 }
 
 // ---- Side-to-move canonicalization (AlphaZero input convention) ----

@@ -1,7 +1,87 @@
-"""AdamW and native PyTorch Muon/AdamW with explicit checkpoint migration."""
+"""AdamW and hybrid Muon/AdamW (2D linear & 4D conv) with checkpoint migration."""
 import copy
 import math
 import torch
+
+
+def _newton_schulz_2d(grad, ns_coefficients=(3.4445, -4.7750, 2.0315),
+                      ns_steps=5, eps=1e-7):
+    a, b, c = ns_coefficients
+    use_bf16 = grad.device.type != "cpu" or hasattr(torch, "bfloat16")
+    ortho = grad.to(dtype=torch.bfloat16 if use_bf16 else torch.float32,
+                    copy=True)
+    transposed = ortho.size(0) > ortho.size(1)
+    if transposed:
+        ortho = ortho.T
+    ortho.div_(ortho.norm().clamp(min=eps))
+    for _ in range(ns_steps):
+        gram = ortho @ ortho.T
+        gram_update = torch.addmm(gram, gram, gram, beta=b, alpha=c)
+        ortho = torch.addmm(ortho, gram_update, ortho, beta=a)
+    if transposed:
+        ortho = ortho.T
+    return ortho.to(dtype=grad.dtype)
+
+
+class ConvAwareMuon(torch.optim.Optimizer):
+    """Muon optimizer supporting both 2D Linear matrices and 4D Conv2d kernels.
+
+    Matches PyTorch's native torch.optim.Muon update math and flattens 4D conv
+    filters (C_out, C_in, kH, kW) -> (C_out, C_in * kH * kW) for Newton-Schulz
+    orthogonalization, following Keller Jordan's Muon formulation.
+    """
+
+    def __init__(self, params, lr=1e-3, weight_decay=0.01, momentum=0.95,
+                 nesterov=True, ns_coefficients=(3.4445, -4.7750, 2.0315),
+                 eps=1e-7, ns_steps=5, adjust_lr_fn='match_rms_adamw'):
+        defaults = dict(lr=lr, weight_decay=weight_decay, momentum=momentum,
+                        nesterov=nesterov, ns_coefficients=ns_coefficients,
+                        eps=eps, ns_steps=ns_steps, adjust_lr_fn=adjust_lr_fn)
+        super().__init__(params, defaults)
+        for group in self.param_groups:
+            for p in group['params']:
+                if p.ndim < 2:
+                    raise ValueError(f'Muon requires ndim >= 2, got {tuple(p.shape)}')
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        for group in self.param_groups:
+            lr = group['lr']
+            wd = group['weight_decay']
+            momentum = group['momentum']
+            nesterov = group['nesterov']
+            ns_coeffs = group['ns_coefficients']
+            ns_steps = group['ns_steps']
+            eps = group['eps']
+            adjust_lr_fn = group['adjust_lr_fn']
+            for p in group['params']:
+                if p.grad is None:
+                    continue
+                grad = p.grad
+                state = self.state[p]
+                if 'momentum_buffer' not in state:
+                    state['momentum_buffer'] = torch.zeros_like(grad)
+                buf = state['momentum_buffer']
+                buf.lerp_(grad, 1.0 - momentum)
+                update = grad.lerp(buf, momentum) if nesterov else buf
+                update_2d = update.reshape(p.shape[0], -1)
+                ortho = _newton_schulz_2d(update_2d, ns_coeffs, ns_steps, eps)
+                rows, cols = update_2d.shape
+                if adjust_lr_fn == 'match_rms_adamw':
+                    adj_lr = lr * 0.2 * math.sqrt(max(rows, cols))
+                elif adjust_lr_fn in (None, 'original'):
+                    adj_lr = lr * math.sqrt(max(1.0, rows / cols))
+                elif adjust_lr_fn == 'spectral_unclamped':
+                    adj_lr = lr * math.sqrt(rows / cols)
+                else:
+                    adj_lr = lr
+                p.mul_(1.0 - lr * wd)
+                p.add_(ortho.reshape(p.shape), alpha=-adj_lr)
+        return loss
 
 
 def partition_parameters(net):
@@ -9,7 +89,7 @@ def partition_parameters(net):
     for name, parameter in net.named_parameters():
         if not parameter.requires_grad:
             continue
-        (muon if name.startswith('trunk.') and parameter.ndim == 2 else adamw).append((name, parameter))
+        (muon if name.startswith('trunk.') and parameter.ndim >= 2 else adamw).append((name, parameter))
     return muon, adamw
 
 
@@ -34,15 +114,19 @@ class Optimizers:
             self.adamw_names = self.names
             self.muon_names = []
         else:
-            if not hasattr(torch.optim, 'Muon'):
-                raise RuntimeError('this PyTorch does not provide torch.optim.Muon')
             if not matrices or not remaining:
                 raise ValueError('hybrid optimizer requires both parameter partitions')
             self.muon_names = [n for n, _ in matrices]
             self.adamw_names = [n for n, _ in remaining]
-            self.muon = torch.optim.Muon([p for _, p in matrices], lr=lr*muon_lr_scale,
-                weight_decay=weight_decay, momentum=.95, nesterov=True, ns_steps=5,
-                adjust_lr_fn='match_rms_adamw')
+            has_conv = any(p.ndim > 2 for _, p in matrices)
+            if not has_conv and hasattr(torch.optim, 'Muon'):
+                self.muon = torch.optim.Muon([p for _, p in matrices], lr=lr*muon_lr_scale,
+                    weight_decay=weight_decay, momentum=.95, nesterov=True, ns_steps=5,
+                    adjust_lr_fn='match_rms_adamw')
+            else:
+                self.muon = ConvAwareMuon([p for _, p in matrices], lr=lr*muon_lr_scale,
+                    weight_decay=weight_decay, momentum=.95, nesterov=True, ns_steps=5,
+                    adjust_lr_fn='match_rms_adamw')
             self.adamw = torch.optim.AdamW([p for _, p in remaining], lr=lr, weight_decay=weight_decay)
 
     def load_checkpoint(self, checkpoint):

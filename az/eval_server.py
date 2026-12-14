@@ -32,14 +32,18 @@ PACKED = 81 * M.BOARD // 8
 
 
 class Server:
-    def __init__(self, checkpoint, device, dtype):
+    def __init__(self, checkpoint, device, dtype, arch="transformer", seed=None):
         self.profile_eval = False
         self.profile_stats = dict(calls=0,positions=0,unpack_upload_seconds=0.,forward_host_seconds=0.,download_convert_seconds=0.,worker_cpu_seconds=0.,forward_stream_ms=0.)
         self.device = device
         self.dtype = dtype
         self.checkpoint = checkpoint
+        self.arch = arch
         self.lock = threading.Lock()
-        self.net = M.ChuNet().to(device)
+        if seed is not None:
+            torch.manual_seed(seed)
+        self.net = M.build_model(arch).to(device).eval()
+        self.model_config = dict(self.net.model_config)
         self.mtime = None
         self.reload(force=True)
 
@@ -54,9 +58,15 @@ class Server:
             return
         state = torch.load(self.checkpoint, map_location="cpu",
                            weights_only=True)
+        ckpt_cfg = M.model_config_from_checkpoint(state, fallback_arch=self.arch)
+        if ckpt_cfg != self.model_config:
+            self.net = M.build_model(**ckpt_cfg).to(self.device)
+            self.model_config = dict(self.net.model_config)
         self.net.load_state_dict(state["model"] if "model" in state else state)
+        self.net.eval()
         self.mtime = mt
-        print(f"[eval] loaded {self.checkpoint} (step {state.get('step', '?')})",
+        print(f"[eval] loaded {self.checkpoint} "
+              f"(arch {self.model_config['arch']}, step {state.get('step', '?')})",
               flush=True)
 
     def eval(self, packed, progress, indices=None):
@@ -155,6 +165,10 @@ def evaluate_locked(srv, packed, progress, indices=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", default="")
+    ap.add_argument("--arch", choices=list(M.ARCHS), default="transformer",
+                    help="initial architecture before a checkpoint exists")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="optional init seed when starting without a checkpoint")
     ap.add_argument("--port", type=int, default=51589)
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--bf16", action="store_true", default=True)
@@ -171,7 +185,7 @@ def main():
         ap.error("batch size and wait must be finite and nonnegative")
 
     device = "cpu" if a.cpu or not torch.cuda.is_available() else "cuda"
-    srv = Server(a.checkpoint, device, torch.bfloat16)
+    srv = Server(a.checkpoint, device, torch.bfloat16, arch=a.arch, seed=a.seed)
     srv.watch = a.watch
     srv.profile_eval = a.profile_eval
 

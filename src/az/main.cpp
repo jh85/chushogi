@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
       std::string evalKind = "random";
       std::string startMovesFile;
       az::SelfplayConfig cfg;
+      cfg.rules = pos.rules;
       std::string out = "az/data";
       for (size_t i = 1; i + 1 < tok.size(); i += 2) {
         if (tok[i] == "--games") games = std::stoi(tok[i + 1]);
@@ -118,6 +119,11 @@ int main(int argc, char** argv) {
         else if (tok[i] == "--probe-nodes") cfg.mcts.probeNodes = std::stoull(tok[i + 1]);
         else if (tok[i] == "--safe-sampling") cfg.mcts.safeSampling = tok[i+1] != "0";
         else if (tok[i] == "--safe-policy") cfg.mcts.safePolicy = tok[i+1] != "0";
+        else if (tok[i] == "--rules") {
+          if (tok[i + 1] == "jcsa") cfg.rules = chu::RuleSet::JCSA;
+          else if (tok[i + 1] == "lishogi") cfg.rules = chu::RuleSet::Lishogi;
+          else fatal("unknown --rules: " + tok[i + 1]);
+        }
         else fatal("unknown selfplay option: " + tok[i]);
       }
       if (cfg.tempPlies < -1) fatal("--temp-plies must be -1 (all moves) or nonnegative");
@@ -169,6 +175,11 @@ int main(int argc, char** argv) {
           pos.apply(m);
         }
       }
+      std::cout << "ok\n" << std::flush;
+    } else if (tok[0] == "rules") {
+      if (tok.size() != 2 || (tok[1] != "lishogi" && tok[1] != "jcsa"))
+        fatal("expected: rules <lishogi|jcsa>");
+      pos.rules = tok[1] == "jcsa" ? chu::RuleSet::JCSA : chu::RuleSet::Lishogi;
       std::cout << "ok\n" << std::flush;
     } else if (tok[0] == "seed") {  // seed <n>: reseed the RNG (match play)
       if (tok.size() != 2) fatal("expected: seed <n>");

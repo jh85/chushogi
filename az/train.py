@@ -46,9 +46,14 @@ def main():
                     help="search-Q share of the blended target")
     ap.add_argument("--value-weight", type=float, default=1.0)
     ap.add_argument("--max-positions", type=int, default=1_000_000)
-    ap.add_argument("--d-model", type=int, default=256)
-    ap.add_argument("--blocks", type=int, default=6)
-    ap.add_argument("--heads", type=int, default=8)
+    ap.add_argument("--arch", choices=list(M.ARCHS), default="transformer")
+    ap.add_argument("--d-model", type=int, default=None)
+    ap.add_argument("--blocks", type=int, default=None)
+    ap.add_argument("--heads", type=int, default=None)
+    ap.add_argument("--channels", type=int, default=None)
+    ap.add_argument("--se-channels", type=int, default=None)
+    ap.add_argument("--token-dim", type=int, default=None)
+    ap.add_argument("--channel-dim", type=int, default=None)
     ap.add_argument("--step0", type=int, default=-1,
                     help="starting step count; -1 = continue from the "
                          "--init-from checkpoint's saved step")
@@ -61,15 +66,42 @@ def main():
 
     torch.manual_seed(a.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    net = M.ChuNet(a.d_model, a.blocks, a.heads).to(device)
     loaded_step = 0
     state = {}
     if a.init_from and os.path.exists(a.init_from):
         state = torch.load(a.init_from, map_location="cpu",
                            weights_only=True)
+        ckpt_cfg = M.model_config_from_checkpoint(state, fallback_arch=a.arch)
+        if ckpt_cfg["arch"] != a.arch:
+            raise ValueError(
+                f"checkpoint arch {ckpt_cfg['arch']!r} != --arch {a.arch!r}")
+        net = M.build_model(
+            ckpt_cfg["arch"],
+            d_model=a.d_model if a.d_model is not None else ckpt_cfg.get("d_model"),
+            blocks=a.blocks if a.blocks is not None else ckpt_cfg.get("blocks"),
+            heads=a.heads if a.heads is not None else ckpt_cfg.get("heads"),
+            channels=a.channels if a.channels is not None else ckpt_cfg.get("channels"),
+            se_channels=a.se_channels if a.se_channels is not None else ckpt_cfg.get("se_channels"),
+            token_dim=a.token_dim if a.token_dim is not None else ckpt_cfg.get("token_dim"),
+            channel_dim=a.channel_dim if a.channel_dim is not None else ckpt_cfg.get("channel_dim"),
+        ).to(device)
         net.load_state_dict(state["model"] if "model" in state else state)
         loaded_step = int(state.get("step", 0)) if "model" in state else 0
         print(f"[train] init from {a.init_from}", flush=True)
+    else:
+        net = M.build_model(
+            a.arch,
+            d_model=a.d_model,
+            blocks=a.blocks,
+            heads=a.heads,
+            channels=a.channels,
+            se_channels=a.se_channels,
+            token_dim=a.token_dim,
+            channel_dim=a.channel_dim,
+        ).to(device)
+    print(f"[train] model {net.model_config['arch']} "
+          f"({M.count_parameters(net):,} params): {net.model_config}",
+          flush=True)
     if a.step0 < 0:
         a.step0 = loaded_step
     print(f"[train] start at step {a.step0}", flush=True)
@@ -96,6 +128,7 @@ def main():
 
     rng = np.random.default_rng(a.step0)
     t0 = time.time()
+    net.train()
     for step in range(a.step0, a.step0 + a.steps):
         opt.set_lr(float(lr_at(step)))
         idx = rng.choice(len(buf), size=a.batch, replace=len(buf) < a.batch)
@@ -132,6 +165,7 @@ def main():
             torch.save({"model": net.state_dict(), "optimizer": opt.state_dict(),
                         "optimizer_param_names": opt.names,
                         "step": step + 1,
+                        "model_config": net.model_config,
                         "config": vars(a)}, tmp)
             os.rename(tmp, a.out)  # atomic publish for the eval server
 
@@ -158,6 +192,7 @@ def main():
         vmp = torch.from_numpy(np.concatenate(vp)).to(device)
         lp = lv = 0.0
         pred_w = tgt_w = 0.0
+        net.eval()
         with torch.no_grad():
             for s in range(0, len(vidx), 512):
                 r = slice(s, min(s + 512, len(vidx)))

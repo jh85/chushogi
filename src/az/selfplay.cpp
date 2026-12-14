@@ -97,6 +97,7 @@ chu::Move selectSelfplayMove(const SearchResult& search, int samplingPlies, int 
 GameRecord playGame(const std::string& initialSfen, const SelfplayConfig& cfg,
                     Evaluator& eval, const std::vector<std::string>& prefix) {
   chu::Position pos;
+  pos.rules = cfg.rules;
   if (!chu::parseSfen(initialSfen, pos)) {
     fprintf(stderr, "error: bad initial SFEN\n");
     return {};
@@ -104,6 +105,7 @@ GameRecord playGame(const std::string& initialSfen, const SelfplayConfig& cfg,
   std::mt19937_64 rng(cfg.seed);
 
   GameRecord rec;
+  rec.rules = cfg.rules;
   rec.initialSfen = initialSfen;
   rec.samplingPlies = cfg.tempPlies;
   rec.safeSampling = cfg.mcts.safeSampling;
@@ -199,7 +201,9 @@ void writeGameRecord(const GameRecord& rec, const std::string& path) {
   f << "{\"selfplay\":{\"sampling_plies\":" << rec.samplingPlies
     << ",\"root_policy_temperature\":" << rec.rootPolicyTemperature
     << ",\"safe_sampling\":" << (rec.safeSampling ? "true" : "false")
-    << ",\"safe_policy\":" << (rec.safePolicy ? "true" : "false") << "},\n";
+    << ",\"safe_policy\":" << (rec.safePolicy ? "true" : "false")
+    << ",\"rules\":\""
+    << (rec.rules == chu::RuleSet::JCSA ? "jcsa" : "lishogi") << "\"},\n";
   f << " \"start_ply\": " << rec.startPly << ",\n";
   f << " \"initial\": \"" << jsonEscape(rec.initialSfen) << "\",\n";
   f << " \"result\": " << rec.result << ", \"reason\": \""

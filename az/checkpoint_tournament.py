@@ -63,6 +63,7 @@ def main():
     ap.add_argument('--eval-tcp-nodelay', action='store_true')
     ap.add_argument('--opening-plies', type=int, default=8)
     ap.add_argument('--seed', type=int, default=20261021)
+    ap.add_argument('--rules', choices=['lishogi', 'jcsa'], default='lishogi')
     ap.add_argument('--az', default='./chushogi-az')
     ap.add_argument('--gen', default='./chushogi-gen')
     ap.add_argument('--out', required=True)
@@ -114,9 +115,9 @@ def main():
             try:
                 for port in (ports[later], ports[earlier]):
                     players.append(Player(a.az, search_command(a.sims, a.mate_nodes, a.probe_depth,
-                        a.probe_nodes, a.proof_aware, a.royal_filter), port=port))
-                players.append(Player(a.gen, 'go random'))
-                players.append(Player(a.gen, 'go random', seed=a.seed+pair))
+                        a.probe_nodes, a.proof_aware, a.royal_filter), port=port, rules=a.rules))
+                players.append(Player(a.gen, 'go random', rules=a.rules))
+                players.append(Player(a.gen, 'go random', seed=a.seed+pair, rules=a.rules))
                 records = []
                 for color in (0, 1):
                     players[3].cmd(f'seed {a.seed+pair}', 'ok')

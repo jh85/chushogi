@@ -16,8 +16,10 @@ Usage: run_loop.py [--run-dir az/data/run1] [--workers 4] [--games 8]
 
 import argparse
 import fcntl
+import hashlib
 import math
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +32,66 @@ import socket
 from selfplay_pool import run_dynamic
 
 
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_copy(src: Path, dst: Path):
+    tmp = dst.with_suffix(dst.suffix + ".tmp")
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
+def apply_regression_gate(summary, cand: Path, best: Path, anchor: Path,
+                          current: Path, promote_threshold: float,
+                          rollback_threshold: float):
+    """Decide promote / hold / rollback from a checkpoint_tournament summary.
+
+    Returns a dict with decision ('promoted', 'kept_best', 'rolled_back',
+    or 'skipped'), score_vs_best, score_vs_anchor, and W/D/L counts.
+    """
+    cand_res = str(cand.resolve())
+    anchor_res = str(anchor.resolve())
+    best_res = (anchor_res if file_sha256(best) == file_sha256(anchor)
+                else str(best.resolve()))
+    vs_best = next((r for r in summary
+                    if r["later"] == cand_res and r["earlier"] == best_res),
+                   None)
+    vs_anchor = next((r for r in summary
+                      if r["later"] == cand_res and r["earlier"] == anchor_res),
+                     None)
+    if vs_best is None:
+        return dict(decision="skipped", candidate=cand_res, best=best_res,
+                    score_vs_best=None,
+                    score_vs_anchor=vs_anchor["score"] if vs_anchor else None)
+    score = float(vs_best["score"])
+    if score >= promote_threshold:
+        atomic_copy(cand, best)
+        decision = "promoted"
+    elif score < rollback_threshold:
+        atomic_copy(best, current)
+        decision = "rolled_back"
+    else:
+        decision = "kept_best"
+    return dict(
+        decision=decision,
+        candidate=cand_res,
+        best=best_res,
+        games=vs_best["games"],
+        wins=vs_best["wins"],
+        draws=vs_best["draws"],
+        losses=vs_best["losses"],
+        score_vs_best=score,
+        score_vs_anchor=float(vs_anchor["score"]) if vs_anchor else None,
+        promote_threshold=promote_threshold,
+        rollback_threshold=rollback_threshold,
+    )
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -40,12 +102,18 @@ def free_port():
 
 ROOT = Path(__file__).parent.parent
 AZ = ROOT / "chushogi-az"
+GEN = ROOT / "chushogi-gen"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default="az/data/run1")
     ap.add_argument("--az", default=str(AZ), help="self-play/search engine binary")
+    ap.add_argument("--gen", default=str(GEN), help="referee/move-generator binary")
+    ap.add_argument("--arch", choices=["transformer", "resnet", "fc"],
+                    default="transformer", help="network backbone architecture")
+    ap.add_argument("--rules", choices=["lishogi", "jcsa"], default="lishogi",
+                    help="chu shogi rule set for self-play and tournaments")
     ap.add_argument("--init-from", default="",
                     help="seed a new run from this checkpoint with a fresh replay directory")
     ap.add_argument("--workers", type=int, default=4)
@@ -65,6 +133,17 @@ def main():
     ap.add_argument("--strength-pairs", type=int, default=20)
     ap.add_argument("--strength-sims", type=int, default=256)
     ap.add_argument("--strength-workers", type=int, default=4)
+    ap.add_argument("--strength-proof-aware", action="store_true",
+                    help="enable --proof-aware in periodic strength tournaments")
+    ap.add_argument("--strength-royal-filter", action="store_true",
+                    help="enable --royal-filter in periodic strength tournaments")
+    ap.add_argument("--regression-gate", action="store_true",
+                    help="track best.pt via periodic tournaments and roll back "
+                         "current.pt on regression")
+    ap.add_argument("--promote-threshold", type=float, default=0.50,
+                    help="minimum score vs best.pt to promote candidate to best.pt")
+    ap.add_argument("--rollback-threshold", type=float, default=0.45,
+                    help="score below this vs best.pt rolls current.pt back to best.pt")
     ap.add_argument("--value-target", default="blend")
     ap.add_argument("--lam", type=float, default=0.5)
     ap.add_argument("--lr-decay-steps", type=int, default=0,
@@ -121,7 +200,10 @@ def main():
         start_bank = load_bank(Path(a.start_bank))
     if not math.isfinite(a.muon_lr_scale) or a.muon_lr_scale <= 0 or a.muon_warmup_steps < 0:
         ap.error("invalid Muon scale/warmup")
+    if not (0.0 <= a.rollback_threshold <= a.promote_threshold <= 1.0):
+        ap.error("require 0 <= --rollback-threshold <= --promote-threshold <= 1")
     a.az = str(Path(a.az).resolve())
+    a.gen = str(Path(a.gen).resolve())
 
     run = Path(a.run_dir).resolve()
     games_dir = run / "games"
@@ -136,6 +218,8 @@ def main():
             ap.error("--init-from requires a new run without current.pt")
         shutil.copyfile(a.init_from, current)
         shutil.copyfile(a.init_from, ckpt_dir / "anchor.pt")
+        if a.regression_gate:
+            shutil.copyfile(a.init_from, ckpt_dir / "best.pt")
     (run / "loop_config.json").write_text(json.dumps(vars(a), indent=2) + "\n")
 
     log = open(run / "loop.log", "a")
@@ -146,7 +230,9 @@ def main():
         log.flush()
 
     def start_server(port):
-        extra = ["--max-batch", str(a.eval_max_batch), "--batch-wait-ms", str(a.eval_batch_wait_ms)]
+        extra = ["--arch", a.arch, "--seed", str(a.seed),
+                 "--max-batch", str(a.eval_max_batch),
+                 "--batch-wait-ms", str(a.eval_batch_wait_ms)]
         if a.eval_tcp_nodelay:
             extra.append("--tcp-nodelay")
         p = subprocess.Popen(
@@ -190,7 +276,8 @@ def main():
                 break
             t0 = time.time()
             safety_options = ((" --safe-sampling 1" if a.safe_sampling else "") +
-                              (" --safe-policy 1" if a.safe_policy else ""))
+                              (" --safe-policy 1" if a.safe_policy else "") +
+                              (f" --rules {a.rules}" if a.rules != "lishogi" else ""))
             if a.dynamic_games:
                 starts = None
                 if start_bank is not None:
@@ -245,6 +332,7 @@ def main():
             t0 = time.time()
             cmd = [a.python, str(ROOT / "az/train.py"), "--games-dirs",
                    str(games_dir), "--out", str(current),
+                   "--arch", a.arch,
                    "--steps", str(a.train_steps), "--batch",
                    str(a.train_batch), "--seed", str(a.seed + it * 100003),
                    "--max-positions", str(a.max_positions),
@@ -273,16 +361,23 @@ def main():
             say(f"[loop] iter {it}: trained {a.train_steps} steps in "
                 f"{time.time() - t0:.0f}s; {last[-1] if last else 'no log'}")
             # archive per-iteration checkpoints for A/B strength matches
-            shutil.copy(current, ckpt_dir / f"iter_{it:04d}.pt")
+            cand = ckpt_dir / f"iter_{it:04d}.pt"
+            shutil.copy(current, cand)
             if a.strength_every and (it + 1) % a.strength_every == 0:
                 anchor = ckpt_dir / "anchor.pt"
                 if not anchor.exists():
                     shutil.copyfile(ckpt_dir / "iter_0000.pt", anchor)
-                previous = ckpt_dir / f"iter_{max(0, it-a.strength_every):04d}.pt"
-                candidates = [str(anchor)]
-                if previous.exists():
-                    candidates.append(str(previous))
-                candidates.append(str(ckpt_dir / f"iter_{it:04d}.pt"))
+                best = ckpt_dir / "best.pt"
+                if a.regression_gate:
+                    if not best.exists():
+                        shutil.copyfile(anchor, best)
+                    candidates = [str(anchor), str(best), str(cand)]
+                else:
+                    previous = ckpt_dir / f"iter_{max(0, it-a.strength_every):04d}.pt"
+                    candidates = [str(anchor)]
+                    if previous.exists():
+                        candidates.append(str(previous))
+                    candidates.append(str(cand))
                 result_dir = run / "strength" / f"iter_{it:06d}"
                 result_dir.parent.mkdir(exist_ok=True)
                 with open(run / f"strength_{it:06d}.log", "w") as strength_log:
@@ -290,18 +385,49 @@ def main():
                         [a.python, str(ROOT / "az/checkpoint_tournament.py"),
                          "--checkpoints", *candidates, "--pairs", str(a.strength_pairs),
                          "--sims", str(a.strength_sims), "--workers",
-                         str(a.strength_workers), "--az", a.az,
+                         str(a.strength_workers), "--seed", str(a.seed + 100000 + it),
+                         "--rules", a.rules,
+                         "--az", a.az, "--gen", a.gen,
                          "--mate-nodes", str(a.mate_nodes), "--probe-depth", str(a.probe_depth),
                          "--probe-nodes", str(a.probe_nodes),
                          "--eval-max-batch", str(a.eval_max_batch),
                          "--eval-batch-wait-ms", str(a.eval_batch_wait_ms),
                          *(["--eval-tcp-nodelay"] if a.eval_tcp_nodelay else []),
+                         *(["--proof-aware"] if a.strength_proof_aware else []),
+                         *(["--royal-filter"] if a.strength_royal_filter else []),
                          "--out", str(result_dir)],
                         stdout=strength_log, stderr=subprocess.STDOUT, cwd=ROOT)
                 if result.returncode:
                     say(f"[loop] strength evaluation failed; see strength_{it:06d}.log")
                     return 1
-                say(f"[loop] strength results: {result_dir / 'summary.json'}")
+                summary_path = result_dir / "summary.json"
+                say(f"[loop] strength results: {summary_path}")
+                if a.regression_gate:
+                    summary = json.loads(summary_path.read_text())
+                    verdict = apply_regression_gate(
+                        summary, cand, best, anchor, current,
+                        a.promote_threshold, a.rollback_threshold)
+                    verdict["iteration"] = it
+                    verdict["summary"] = str(summary_path)
+                    hist_path = run / "tournament_history.json"
+                    history = (json.loads(hist_path.read_text())
+                               if hist_path.exists() else [])
+                    history.append(verdict)
+                    hist_path.write_text(json.dumps(history, indent=2) + "\n")
+                    if verdict["decision"] == "promoted":
+                        say(f"[loop] iter {it}: PROMOTED {cand.name} to best.pt "
+                            f"(score {verdict['score_vs_best']:.3f}, "
+                            f"W/D/L={verdict['wins']}/{verdict['draws']}/{verdict['losses']})")
+                    elif verdict["decision"] == "rolled_back":
+                        say(f"[loop] iter {it}: REGRESSION DETECTED "
+                            f"(score {verdict['score_vs_best']:.3f} < {a.rollback_threshold:.2f}, "
+                            f"W/D/L={verdict['wins']}/{verdict['draws']}/{verdict['losses']}); "
+                            f"rolled back current.pt to best.pt")
+                    elif verdict["decision"] == "kept_best":
+                        say(f"[loop] iter {it}: {cand.name} scored "
+                            f"{verdict['score_vs_best']:.3f} vs best.pt "
+                            f"(W/D/L={verdict['wins']}/{verdict['draws']}/{verdict['losses']}); "
+                            f"keeping best.pt, continuing from current.pt")
         say("[loop] finished")
         return 0
     finally:

@@ -26,7 +26,7 @@ def main():
     paths=cfg['unique_checkpoints']
     rows=[json.loads(p.read_text()) for p in sorted(a.tournament.glob(f'game_{a.matchup}_*.json'))[:a.games]]
     if a.games<=0 or len(rows)!=a.games:raise ValueError('requested number of match games is not available')
-    ref=Player(a.gen,'go random');planes=[];targets=[];cases=[]
+    ref=Player(a.gen,'go random',rules=cfg.get('rules','lishogi'));planes=[];targets=[];cases=[]
     try:
         for rec in rows:
             cuts={max(8,int(len(rec['moves'])*f)) for f in [.25,.5,.75]}
@@ -49,7 +49,7 @@ def main():
     results=[]
     for path in paths:
         state=torch.load(path,map_location='cpu',weights_only=True)
-        net=M.ChuNet().to(device);net.load_state_dict(state['model']);net.eval()
+        net,_=M.load_model_from_checkpoint(state,device=device);net.eval()
         probabilities=[]
         with torch.no_grad():
             for start in range(0,len(inputs),16):

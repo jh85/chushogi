@@ -1,5 +1,6 @@
 # Build artifacts
 chushogi-gen
+chushogi-az
 *.o
 
 # Generated random-match records (regenerate with: make random-games)

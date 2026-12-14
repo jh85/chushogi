@@ -25,11 +25,13 @@ PLY_CAP = 1000
 
 
 class Player:
-    def __init__(self, binary, go, seed=None, port=None):
+    def __init__(self, binary, go, seed=None, port=None, rules="lishogi"):
         self.proc = subprocess.Popen([binary], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True)
         self.go = go
         self.port = port  # set only for net-backed players (chushogi-az)
+        if rules != "lishogi":
+            self.cmd(f"rules {rules}", "ok")
         if seed is not None:
             self.cmd(f"seed {seed}", "ok")
         if port is not None:
@@ -106,6 +108,7 @@ def main():
     ap.add_argument("--games", type=int, default=20)
     ap.add_argument("--sims", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--rules", choices=["lishogi", "jcsa"], default="lishogi")
     ap.add_argument("--paired-openings", action="store_true",
                     help="reseed random openings identically for each color pair")
     ap.add_argument("--json-out", default="", help="save scores and full move traces")
@@ -129,15 +132,17 @@ def main():
     if a.temp_plies:
         extra += f" --temp-plies {a.temp_plies}"
 
-    az = Player(a.az, f"go az --sims {a.sims}{extra}", port=a.port)
+    az = Player(a.az, f"go az --sims {a.sims}{extra}", port=a.port,
+                rules=a.rules)
     if a.port2 is not None:
-        opp = Player(a.az, f"go az --sims {a.sims}{extra}", port=a.port2)
+        opp = Player(a.az, f"go az --sims {a.sims}{extra}", port=a.port2,
+                     rules=a.rules)
         opp_name = f"az@{a.port2}"
     else:
-        opp = Player(a.gen, "go random", seed=a.seed)
+        opp = Player(a.gen, "go random", seed=a.seed, rules=a.rules)
         opp_name = "random"
-    ref = Player(a.gen, "go random")  # referee; never asked for moves
-    div = (Player(a.gen, "go random", seed=a.seed * 1000003 + 7)
+    ref = Player(a.gen, "go random", rules=a.rules)  # referee; never asked for moves
+    div = (Player(a.gen, "go random", seed=a.seed * 1000003 + 7, rules=a.rules)
            if a.opening_plies else None)
     players = [p for p in (az, opp, ref, div) if p is not None]
 

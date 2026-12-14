@@ -75,6 +75,7 @@ az-test: $(BIN) $(AZBIN) az-search-value-test az-sampling-test az-usi-sampling-t
 	$(PY) tests/az_simulation_budget_test.py
 	$(PY) tests/az_value_target_experiment_test.py
 	$(PY) tests/az_optimizers_test.py
+	$(PY) tests/az_models_jcsa_test.py
 	$(PY) tests/az_optimizer_experiment_test.py
 	$(PY) tests/az_continue_training_test.py
 	$(PY) tests/az_inference_batcher_test.py

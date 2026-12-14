@@ -33,6 +33,7 @@ struct Sample {
 
 struct GameRecord {
   int startPly = 0;  // moves before this continuation; retained for history
+  chu::RuleSet rules = chu::RuleSet::Lishogi;
   bool safeSampling = false;
   bool safePolicy = false;
   int samplingPlies = 20;
@@ -49,6 +50,7 @@ struct SelfplayConfig {
   int batchSize = 16;
   int tempPlies = 20;  // -1 samples throughout; otherwise sample this many plies
   uint64_t seed = 1;
+  chu::RuleSet rules = chu::RuleSet::Lishogi;
   MctsConfig mcts;
 };
 

@@ -43,8 +43,11 @@ Training Options:
   --train-steps N          Optimizer updates per epoch (default: 200)
   --train-batch N          Training minibatch size (default: 256)
   --max-positions N        Replay buffer window (default: 1000000)
-  --lr FLOAT               Peak learning rate (default: 0.001)
-  --lr-decay-steps N       Cosine decay horizon (default: epochs * train-steps)
+  --lr FLOAT               Peak/stable learning rate (default: 0.001)
+  --lr-schedule SCHED      cosine | wsd (default: cosine)
+  --min-lr FLOAT           Floor learning rate after decay (default: 0.0001)
+  --decay-start-step N     WSD only: global step to begin cooldown; 0=stable forever (default: 0)
+  --lr-decay-steps N       Cosine horizon or WSD cooldown length in steps (default: epochs * train-steps)
   --muon-lr-scale FLOAT    Muon LR multiplier (default: 1.0)
   --muon-warmup-steps N    Muon warmup steps (default: 50)
 
@@ -90,6 +93,9 @@ TRAIN_STEPS=200
 TRAIN_BATCH=256
 MAX_POSITIONS=1000000
 LR="0.001"
+LR_SCHEDULE="cosine"
+MIN_LR="0.0001"
+DECAY_START_STEP=0
 LR_DECAY_STEPS=""
 MUON_LR_SCALE="1.0"
 MUON_WARMUP_STEPS=50
@@ -136,6 +142,9 @@ while [[ $# -gt 0 ]]; do
     --train-batch) TRAIN_BATCH="$2"; shift 2 ;;
     --max-positions) MAX_POSITIONS="$2"; shift 2 ;;
     --lr) LR="$2"; shift 2 ;;
+    --lr-schedule) LR_SCHEDULE="$2"; shift 2 ;;
+    --min-lr) MIN_LR="$2"; shift 2 ;;
+    --decay-start-step) DECAY_START_STEP="$2"; shift 2 ;;
     --lr-decay-steps) LR_DECAY_STEPS="$2"; shift 2 ;;
     --muon-lr-scale) MUON_LR_SCALE="$2"; shift 2 ;;
     --muon-warmup-steps) MUON_WARMUP_STEPS="$2"; shift 2 ;;
@@ -167,6 +176,10 @@ done
 case "$ARCH" in
   transformer|resnet|fc) ;;
   *) echo "Error: --arch must be one of: transformer, resnet, fc (got: $ARCH)" >&2; exit 2 ;;
+esac
+case "$LR_SCHEDULE" in
+  cosine|wsd) ;;
+  *) echo "Error: --lr-schedule must be cosine or wsd (got: $LR_SCHEDULE)" >&2; exit 2 ;;
 esac
 
 # Auto-detect a Python interpreter with torch and numpy installed.
@@ -229,7 +242,13 @@ if [[ -z "$EVAL_SERVERS" ]]; then
   fi
 fi
 [[ -n "$RUN_DIR" ]] || RUN_DIR="az/data/jcsa_${ARCH}"
-[[ -n "$LR_DECAY_STEPS" ]] || LR_DECAY_STEPS=$(( EPOCHS * TRAIN_STEPS ))
+if [[ -z "$LR_DECAY_STEPS" ]]; then
+  if [[ "$LR_SCHEDULE" == "wsd" && "$DECAY_START_STEP" -eq 0 ]]; then
+    LR_DECAY_STEPS=0
+  else
+    LR_DECAY_STEPS=$(( EPOCHS * TRAIN_STEPS ))
+  fi
+fi
 [[ -n "$TOURNAMENT_SIMS" ]] || TOURNAMENT_SIMS="$SIMS"
 [[ -n "$TOURNAMENT_WORKERS" ]] || TOURNAMENT_WORKERS="$WORKERS"
 
@@ -283,6 +302,9 @@ cmd=(
   --muon-lr-scale "$MUON_LR_SCALE"
   --muon-warmup-steps "$MUON_WARMUP_STEPS"
   --lr "$LR"
+  --lr-schedule "$LR_SCHEDULE"
+  --min-lr "$MIN_LR"
+  --decay-start-step "$DECAY_START_STEP"
   --lr-decay-steps "$LR_DECAY_STEPS"
   --mate-nodes "$MATE_NODES"
   --probe-depth "$PROBE_DEPTH"
@@ -309,7 +331,16 @@ if (( RESUME )); then
   cmd+=( --resume )
 fi
 
-echo "[jcsa] rules=jcsa optimizer=${OPTIMIZER} value_target=${VALUE_TARGET} epochs=${EPOCHS} games/epoch=$((WORKERS * GAMES)) sims=${SIMS}"
+if [[ "$LR_SCHEDULE" == "wsd" ]]; then
+  if (( DECAY_START_STEP > 0 )); then
+    LR_DESC="wsd(cooldown step ${DECAY_START_STEP}->+$LR_DECAY_STEPS, ${LR}->${MIN_LR})"
+  else
+    LR_DESC="wsd(warmup->stable ${LR})"
+  fi
+else
+  LR_DESC="cosine(${LR}->${MIN_LR} over ${LR_DECAY_STEPS} steps)"
+fi
+echo "[jcsa] rules=jcsa optimizer=${OPTIMIZER} lr=${LR_DESC} value_target=${VALUE_TARGET} epochs=${EPOCHS} games/epoch=$((WORKERS * GAMES)) sims=${SIMS}"
 if (( TOURNAMENT_EVERY > 0 )); then
   echo "[jcsa] tournaments: every ${TOURNAMENT_EVERY} epochs (${TOURNAMENT_PAIRS} pairs @ ${TOURNAMENT_SIMS} sims, gate=${REGRESSION_GATE}, promote>=${PROMOTE_THRESHOLD}, rollback<${ROLLBACK_THRESHOLD})"
 fi

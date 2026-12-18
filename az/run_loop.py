@@ -146,9 +146,15 @@ def main():
                     help="score below this vs best.pt rolls current.pt back to best.pt")
     ap.add_argument("--value-target", default="blend")
     ap.add_argument("--lam", type=float, default=0.5)
+    ap.add_argument("--lr-schedule", choices=["cosine", "wsd"], default="cosine",
+                    help="passthrough to train.py: cosine or warmup-stable-decay (wsd)")
+    ap.add_argument("--min-lr", type=float, default=1e-4,
+                    help="passthrough to train.py floor LR")
+    ap.add_argument("--decay-start-step", type=int, default=0,
+                    help="WSD only: global step to begin cooldown decay (0 = stable forever)")
     ap.add_argument("--lr-decay-steps", type=int, default=0,
                     help="passthrough to train.py: cosine horizon in total "
-                         "steps (0 = constant 1e-4 after warmup)")
+                         "steps, or WSD cooldown length after --decay-start-step")
     ap.add_argument("--lr", type=float, default=0,
                     help="passthrough to train.py peak LR (0 = its default)")
     ap.add_argument("--optimizer", choices=["adamw", "muon_adamw"], default="adamw")
@@ -202,6 +208,12 @@ def main():
         ap.error("invalid Muon scale/warmup")
     if not (0.0 <= a.rollback_threshold <= a.promote_threshold <= 1.0):
         ap.error("require 0 <= --rollback-threshold <= --promote-threshold <= 1")
+    if a.decay_start_step < 0 or a.lr_decay_steps < 0 or not math.isfinite(a.min_lr) or a.min_lr < 0:
+        ap.error("invalid LR schedule parameters")
+    if a.lr and a.min_lr > a.lr:
+        ap.error("--min-lr must not exceed --lr")
+    if a.lr_schedule == "wsd" and a.decay_start_step > 0 and a.lr_decay_steps == 0:
+        a.lr_decay_steps = a.iterations * a.train_steps
     a.az = str(Path(a.az).resolve())
     a.gen = str(Path(a.gen).resolve())
 
@@ -339,6 +351,12 @@ def main():
                    "--value-target", a.value_target, "--lam", str(a.lam),
                    "--optimizer", a.optimizer, "--muon-lr-scale", str(a.muon_lr_scale),
                    "--muon-warmup-steps", str(a.muon_warmup_steps)]
+            if a.lr_schedule != "cosine":
+                cmd += ["--lr-schedule", a.lr_schedule]
+            if a.min_lr != 1e-4:
+                cmd += ["--min-lr", str(a.min_lr)]
+            if a.decay_start_step:
+                cmd += ["--decay-start-step", str(a.decay_start_step)]
             if a.lr_decay_steps:
                 cmd += ["--lr-decay-steps", str(a.lr_decay_steps)]
             if a.lr:

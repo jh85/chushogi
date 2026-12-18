@@ -9,6 +9,7 @@ Publishes checkpoints atomically (write tmp + rename) so the eval server's
 """
 
 import argparse
+import math
 import os
 import time
 from pathlib import Path
@@ -20,6 +21,34 @@ import torch.nn.functional as F
 import buffer as B
 import model as M
 from optimizers import Optimizers
+
+
+def compute_lr(step, lr, warmup_steps, decay_steps, schedule="cosine",
+               min_lr=1e-4, decay_start_step=0):
+    """Learning rate at global optimizer `step`.
+
+    schedule='cosine': linear warmup [0, warmup_steps) -> cosine decay to
+        min_lr over [warmup_steps, decay_steps], clamped at min_lr after.
+    schedule='wsd': linear warmup [0, warmup_steps) -> constant `lr`
+        indefinitely while decay_start_step == 0 (or step < decay_start_step)
+        -> cosine cooldown to min_lr over [decay_start_step,
+        decay_start_step + decay_steps], clamped at min_lr after.
+    """
+    if schedule not in ("cosine", "wsd"):
+        raise ValueError(f"unknown lr schedule: {schedule!r}")
+    if not (math.isfinite(lr) and math.isfinite(min_lr)) or lr <= 0 or min_lr < 0 or min_lr > lr:
+        raise ValueError(f"invalid lr/min_lr: lr={lr}, min_lr={min_lr}")
+    if warmup_steps < 0 or decay_steps < 0 or decay_start_step < 0:
+        raise ValueError("warmup_steps, decay_steps, decay_start_step must be nonnegative")
+    if step < warmup_steps:
+        return lr * step / max(warmup_steps, 1)
+    if schedule == "wsd":
+        if decay_start_step == 0 or step < decay_start_step:
+            return lr
+        t = (step - decay_start_step) / max(decay_steps, 1)
+        return min_lr + 0.5 * (lr - min_lr) * (1.0 + math.cos(math.pi * min(t, 1.0)))
+    t = (step - warmup_steps) / max(decay_steps - warmup_steps, 1)
+    return min_lr + 0.5 * (lr - min_lr) * (1.0 + math.cos(math.pi * min(t, 1.0)))
 
 
 def main():
@@ -36,10 +65,18 @@ def main():
     ap.add_argument("--muon-warmup-steps", type=int, default=50)
     ap.add_argument("--wd", type=float, default=0.01)
     ap.add_argument("--warmup-steps", type=int, default=1000)
+    ap.add_argument("--lr-schedule", choices=["cosine", "wsd"], default="cosine",
+                    help="learning-rate schedule: fixed-horizon cosine or "
+                         "open-ended warmup-stable-decay (wsd)")
+    ap.add_argument("--min-lr", type=float, default=1e-4,
+                    help="minimum/floor learning rate after decay")
+    ap.add_argument("--decay-start-step", type=int, default=0,
+                    help="WSD only: global step to begin cooldown decay "
+                         "(0 = stay in stable phase indefinitely)")
     ap.add_argument("--lr-decay-steps", type=int, default=0,
-                    help="total-step horizon for the cosine decay to the "
-                         "1e-4 floor; 0 = decay over this run's --steps "
-                         "(degenerates to constant 1e-4 once step0 > warmup)")
+                    help="cosine: total-step horizon to min-lr; wsd: cooldown "
+                         "duration in steps after --decay-start-step; "
+                         "0 = use this run's --steps")
     ap.add_argument("--value-target",
                     choices=["z", "softz", "a0gb", "blend"], default="blend")
     ap.add_argument("--lam", type=float, default=0.5,
@@ -112,12 +149,13 @@ def main():
           f"Muon tensors {len(opt.muon_names)}, AdamW tensors {len(opt.adamw_names)}", flush=True)
 
     decay = a.lr_decay_steps or a.steps
+    # Validate schedule arguments eagerly before loading the replay buffer.
+    compute_lr(a.step0, a.lr, a.warmup_steps, decay, a.lr_schedule,
+               a.min_lr, a.decay_start_step)
 
     def lr_at(step):
-        if step < a.warmup_steps:
-            return a.lr * step / max(a.warmup_steps, 1)
-        t = (step - a.warmup_steps) / max(decay - a.warmup_steps, 1)
-        return 1e-4 + 0.5 * (a.lr - 1e-4) * (1 + np.cos(np.pi * min(t, 1)))
+        return compute_lr(step, a.lr, a.warmup_steps, decay, a.lr_schedule,
+                          a.min_lr, a.decay_start_step)
 
     buf = B.Buffer(a.games_dirs, a.max_positions)
     print(f"[train] buffer: {len(buf)} positions", flush=True)

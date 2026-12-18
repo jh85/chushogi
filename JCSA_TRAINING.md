@@ -113,6 +113,25 @@ Because `--epochs` (forwarded to `--iterations` in `az/run_loop.py`) counts **ad
 - By default, a 100-epoch run decays the learning rate to the `1e-4` floor by step 20,000, so resuming for another 100 epochs continues training at a constant `1e-4` (effective for fine-tuning).
 - If you already know you may extend a run from 100 to 200+ epochs later, pass `--lr-decay-steps 40000` (or `200000`, matching the Lishogi runs) on the initial launch and pass the same `--lr-decay-steps` when resuming.
 
+### Open-ended training with WSD (Warmup–Stable–Decay)
+
+When you don't know the total number of epochs in advance, use `--lr-schedule wsd`:
+
+1. **Warmup + Stable phase** (ramps `0 → lr` over the first 1,000 steps / 5 epochs, then stays constant indefinitely across any number of `--resume` runs):
+   ```bash
+   ./train_jcsa.sh --arch transformer --lr-schedule wsd --lr 5e-4 --epochs 500
+   # Extend indefinitely later:
+   ./train_jcsa.sh --arch transformer --lr-schedule wsd --lr 5e-4 --resume --epochs 500
+   ```
+2. **Branch-off Decay (cooldown)** whenever you want a peak annealed checkpoint (e.g., after epoch 1,000 / step `200,000`, hardlinking existing replay with `cp -al` so it uses almost no extra disk space):
+   ```bash
+   cp -al az/data/jcsa_transformer az/data/jcsa_transformer_cd1000
+   ./train_jcsa.sh --arch transformer --run-dir az/data/jcsa_transformer_cd1000 \
+     --resume --lr-schedule wsd --lr 5e-4 --min-lr 5e-5 \
+     --decay-start-step 200000 --epochs 100
+   ```
+   This smoothly decays `5e-4 → 5e-5` over the 100 cooldown epochs (`20,000` steps) while leaving `az/data/jcsa_transformer/` untouched in its Stable phase for future continuation.
+
 ---
 
 ## 5. Regression-Gating Tournaments

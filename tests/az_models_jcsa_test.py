@@ -17,6 +17,7 @@ import model as M
 from eval_server import Server
 from optimizers import ConvAwareMuon, Optimizers
 from run_loop import apply_regression_gate
+from train import compute_lr
 
 torch.set_num_threads(1)
 
@@ -205,6 +206,31 @@ class JcsaRulesAndGateTest(unittest.TestCase):
             self.assertEqual(v3["decision"], "rolled_back")
             self.assertEqual(best.read_bytes(), b"v1")
             self.assertEqual(current.read_bytes(), b"v1")
+
+    def test_lr_schedules_cosine_and_wsd(self):
+        # Cosine matches legacy schedule identically
+        self.assertAlmostEqual(compute_lr(0, 1e-3, 1000, 200000, "cosine"), 0.0)
+        self.assertAlmostEqual(compute_lr(500, 1e-3, 1000, 200000, "cosine"), 5e-4)
+        self.assertAlmostEqual(compute_lr(1000, 1e-3, 1000, 200000, "cosine"), 1e-3)
+        self.assertAlmostEqual(compute_lr(200000, 1e-3, 1000, 200000, "cosine"), 1e-4)
+        self.assertAlmostEqual(compute_lr(300000, 1e-3, 1000, 200000, "cosine"), 1e-4)
+
+        # WSD stable phase (decay_start_step=0): warmup -> constant lr forever
+        self.assertAlmostEqual(compute_lr(0, 5e-4, 1000, 0, "wsd", 5e-5, 0), 0.0)
+        self.assertAlmostEqual(compute_lr(500, 5e-4, 1000, 0, "wsd", 5e-5, 0), 2.5e-4)
+        self.assertAlmostEqual(compute_lr(1000, 5e-4, 1000, 0, "wsd", 5e-5, 0), 5e-4)
+        self.assertAlmostEqual(compute_lr(500000, 5e-4, 1000, 0, "wsd", 5e-5, 0), 5e-4)
+
+        # WSD cooldown branch: stays at lr before decay_start_step, then decays smoothly to min_lr
+        self.assertAlmostEqual(compute_lr(199999, 5e-4, 1000, 20000, "wsd", 5e-5, 200000), 5e-4)
+        self.assertAlmostEqual(compute_lr(200000, 5e-4, 1000, 20000, "wsd", 5e-5, 200000), 5e-4)
+        self.assertAlmostEqual(compute_lr(210000, 5e-4, 1000, 20000, "wsd", 5e-5, 200000), 2.75e-4)
+        self.assertAlmostEqual(compute_lr(220000, 5e-4, 1000, 20000, "wsd", 5e-5, 200000), 5e-5)
+        self.assertAlmostEqual(compute_lr(250000, 5e-4, 1000, 20000, "wsd", 5e-5, 200000), 5e-5)
+
+        # Validation catches min_lr > lr
+        with self.assertRaises(ValueError):
+            compute_lr(0, 1e-4, 1000, 20000, "wsd", min_lr=5e-4)
 
 
 if __name__ == "__main__":
